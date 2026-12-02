@@ -18,6 +18,7 @@ test('the three flags from spec §2 exist, plus the later feature switches', () 
     'recruitment_auto_meet',
     'recruitment_auto_noshow',
     'recruitment_noshow_rebook',
+    'recruitment_onboarding',
   ]);
 });
 
@@ -38,6 +39,7 @@ test('a missing row is off', () => {
     recruitment_auto_meet: false,
     recruitment_auto_noshow: false,
     recruitment_noshow_rebook: false,
+    recruitment_onboarding: false,
   });
 });
 

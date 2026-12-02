@@ -25,6 +25,9 @@ import {
   notifyNoShow,
 } from '../lib/notify.js';
 import { isDeclineReason, NO_REASON } from '../../shared/declineReasons.js';
+import { collectsDocuments } from '../lib/onboarding/roles.js';
+import { tokenDaysFor } from '../lib/onboarding/record.js';
+import { onboardKeyReady } from '../lib/onboardCrypto.js';
 import {
   isNotSelectedReason,
   noteForStorage,
@@ -1112,11 +1115,22 @@ export function createAdminRouter() {
    *     that rolls back leaves no email behind, and nobody is decided about in
    *     silence.
    *
-   * No document-collection link is minted here. That is Phase 2: the columns
-   * to hold its token, the page to submit to, and the encryption key that is
-   * the precondition for switching it on all arrive together. Until then the
-   * Selected email renders its no-link shape, which still tells the candidate
-   * they were selected — see recruit.interview.selected.
+   * Selecting mints the document-collection link, but only when all three of
+   * these hold:
+   *
+   *   · the `recruitment_onboarding` flag is on;
+   *   · this ROLE collects documents (lib/onboarding/roles.js — Sales today);
+   *   · ONBOARD_ENCRYPTION_KEY is usable.
+   *
+   * Any one missing and no link is minted, the candidate is still told they
+   * were selected, and the email renders its no-link shape rather than
+   * showing a link that goes nowhere. That is the Phase 0 decision: the gate
+   * is here, where the link is sent, not at the moment somebody presses
+   * Submit with their account number already typed in.
+   *
+   * The key check is belt and braces — Settings refuses to switch the flag on
+   * without one — but this is the code path that would actually write the
+   * data, so it is the one that must not rely on a screen having behaved.
    */
   const decideInterview = (selected) => async (req, res) => {
     /*
@@ -1168,13 +1182,45 @@ export function createAdminRouter() {
       }
       const row = rows[0];
 
+      /*
+       * The document link, when this role collects documents and the feature
+       * is on. `tokenDays` is the role's own, so a role with a different
+       * deadline needs no change here.
+       */
+      let onboardToken = null;
+      let onboardHash = null;
+      let onboardDays = null;
+      if (
+        selected &&
+        collectsDocuments(row.role) &&
+        onboardKeyReady() &&
+        (await isEnabled('recruitment_onboarding'))
+      ) {
+        const minted = generateBookingToken();
+        onboardToken = minted.token;
+        onboardHash = minted.hash;
+        onboardDays = tokenDaysFor(row.role);
+      }
+
       try {
         await client.query(
-          `INSERT INTO recruit_onboarding (interview_id, stage, decided_by)
-           VALUES ($1, $2, $3)`,
+          onboardToken
+            ? `INSERT INTO recruit_onboarding
+                 (interview_id, stage, decided_by, doc_token_hash, doc_token_expires_at)
+               VALUES ($1, $2, $3, $4, $5)`
+            : `INSERT INTO recruit_onboarding (interview_id, stage, decided_by)
+               VALUES ($1, $2, $3)`,
           // decided_by is null for a bootstrap (env) admin, which carries no
           // id. The audit row below always has the email either way.
-          [row.interview_id, selected ? 'selected' : 'not_selected', req.admin.id ?? null],
+          onboardToken
+            ? [
+                row.interview_id,
+                'selected',
+                req.admin.id ?? null,
+                onboardHash,
+                tokenExpiry(onboardDays),
+              ]
+            : [row.interview_id, selected ? 'selected' : 'not_selected', req.admin.id ?? null],
         );
       } catch (error) {
         // 23505 is unique_violation: idx_recruit_onboarding_one_per_interview.
@@ -1201,6 +1247,7 @@ export function createAdminRouter() {
             interviewId: row.interview_id,
             reason: reasonCode,
             note: reasonNote,
+            documentLinkSent: Boolean(onboardToken),
           }),
         ],
       );
@@ -1214,10 +1261,18 @@ export function createAdminRouter() {
         },
         interviewId: row.interview_id,
         selected,
+        onboardToken,
+        onboardExpiryDays: onboardDays,
       });
 
       await client.query('COMMIT');
-      return res.json({ ok: true, stage: selected ? 'selected' : 'not_selected' });
+      // Returned once, like a booking token, so a manager can send it by hand
+      // rather than waiting for the queue. Never retrievable again.
+      return res.json({
+        ok: true,
+        stage: selected ? 'selected' : 'not_selected',
+        onboardToken,
+      });
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {});
       console.error('[fac-recruit] interview decision failed:', error.message);

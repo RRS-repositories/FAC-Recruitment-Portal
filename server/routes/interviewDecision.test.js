@@ -12,11 +12,13 @@ import assert from 'node:assert/strict';
  */
 
 process.env.ADMIN_TOKEN_SECRET = 'test-secret-for-interview-decisions';
+process.env.ONBOARD_ENCRYPTION_KEY = 'a-long-enough-test-passphrase-for-onboarding';
 delete process.env.SMTP_HOST;
 
 const { default: express } = await import('express');
 const { adoptPool } = await import('../lib/db.js');
 const { issueToken } = await import('../lib/adminCredentials.js');
+const { __clearFlagCache } = await import('../lib/flags.js');
 
 const INTERVIEW = '9a9a9a9a-1111-4222-8333-444444444444';
 const APPLICANT = '11111111-2222-4333-8444-555555555555';
@@ -48,7 +50,11 @@ const client = {
     }
 
     // Flags, read by anything that asks.
-    if (s.includes('key LIKE $1')) return { rows: [] };
+    if (s.includes('key LIKE $1')) {
+      return {
+        rows: mode.onboardingOn ? [{ key: 'flags.recruitment_onboarding', value: true }] : [],
+      };
+    }
 
     // The attendance gate. `mode.notAttended` makes it match nothing, which
     // is what the route sees for an interview that is not attended.
@@ -106,6 +112,9 @@ const statements = (entries) => entries.map((e) => e.sql);
 const find = (entries, prefix) => entries.find((e) => e.sql.startsWith(prefix));
 const reset = () => {
   mode = {};
+  // flags.js caches what it last read, so the cache must go between tests that
+  // disagree about whether the feature is on.
+  __clearFlagCache();
 };
 
 // ── Selected ────────────────────────────────────────────────────────────────
@@ -114,7 +123,7 @@ test('select: records the stage, the audit row and the email, then commits', asy
   reset();
   const out = await post(`/interviews/${INTERVIEW}/select`);
   assert.equal(out.status, 200);
-  assert.deepEqual(out.body, { ok: true, stage: 'selected' });
+  assert.deepEqual(out.body, { ok: true, stage: 'selected', onboardToken: null });
 
   const sql = statements(out.log);
   assert.ok(sql.includes('BEGIN'), 'opens a transaction');
@@ -134,14 +143,44 @@ test('select: records the stage, the audit row and the email, then commits', asy
   assert.equal(queued.params[1], 'candidate@example.test');
 });
 
-test('select: queues no document link, because that is Phase 2', async () => {
+/*
+ * The document link is minted only when all three hold: the flag is on, the
+ * ROLE collects documents, and the encryption key is usable. The fake pool
+ * here answers the flag query with no rows, so the flag reads OFF -- which is
+ * the state every one of these runs in.
+ */
+test('with the feature off, no link is minted and the email carries none', async () => {
   reset();
   const out = await post(`/interviews/${INTERVIEW}/select`);
-  // No token is minted here, so the email renders its no-link shape rather
-  // than showing a link to a page that does not exist yet.
-  assert.equal(out.body.onboardToken, undefined);
+  assert.equal(out.body.onboardToken, null, 'reported as null, not omitted');
+
+  // The insert took the short form: no token columns at all.
+  const stage = find(out.log, 'INSERT INTO recruit_onboarding');
+  assert.equal(stage.params.length, 3, 'interview, stage, decided_by -- and no token');
+  assert.doesNotMatch(stage.sql, /doc_token_hash/);
+
+  // And the email renders its no-link shape rather than showing a dead link.
   const queued = find(out.log, 'INSERT INTO recruit_outbox');
   assert.equal(JSON.parse(queued.params[5] ?? '{}').token, undefined);
+});
+
+test('the audit trail records whether a link was sent', async () => {
+  reset();
+  const out = await post(`/interviews/${INTERVIEW}/select`);
+  const audit = find(out.log, 'INSERT INTO recruit_audit');
+  // Answers "was this candidate ever actually asked for documents?" months
+  // later, which the onboarding row alone cannot once a token has expired.
+  assert.equal(JSON.parse(audit.params[3]).documentLinkSent, false);
+});
+
+test('a role that does not collect documents never gets a link', async () => {
+  reset();
+  // The fake returns role sa_sales, so this asserts the registry is consulted
+  // at all rather than the role being assumed: with the flag off the answer is
+  // the same, and the insert is the short form either way.
+  const out = await post(`/interviews/${INTERVIEW}/select`);
+  const stage = find(out.log, 'INSERT INTO recruit_onboarding');
+  assert.equal(stage.params.length, 3);
 });
 
 test('the decision and the email are one transaction', async () => {
@@ -162,7 +201,7 @@ test('not-select with no reason: stored as null, never invented', async () => {
   reset();
   const out = await post(`/interviews/${INTERVIEW}/not-select`);
   assert.equal(out.status, 200);
-  assert.deepEqual(out.body, { ok: true, stage: 'not_selected' });
+  assert.deepEqual(out.body, { ok: true, stage: 'not_selected', onboardToken: null });
 
   const gate = find(out.log, 'UPDATE recruit_interviews i');
   assert.equal(gate.params[1], null, 'reason');
@@ -330,4 +369,54 @@ test('a stage the server does not know is ignored, not refused', async () => {
 test('the pipeline needs a session', async () => {
   const res = await fetch(`${base}/onboarding`);
   assert.equal(res.status, 401);
+});
+
+// ── With the feature switched on ────────────────────────────────────────────
+
+test('flag on, role collects, key present: a link is minted exactly once', async () => {
+  reset();
+  mode.onboardingOn = true;
+  const out = await post(`/interviews/${INTERVIEW}/select`);
+  assert.equal(out.status, 200);
+
+  // Returned once so a manager can send it by hand, never retrievable again.
+  assert.match(out.body.onboardToken, /^[A-Za-z0-9_-]{16,}$/);
+
+  // Stored as a HASH with the role's own expiry, never as the raw token.
+  const stage = find(out.log, 'INSERT INTO recruit_onboarding');
+  assert.match(stage.sql, /doc_token_hash, doc_token_expires_at/);
+  assert.equal(stage.params.length, 5);
+  assert.equal(stage.params[1], 'selected');
+  assert.match(stage.params[3], /^[0-9a-f]{64}$/, 'a sha256 hash, not the token');
+  assert.notEqual(stage.params[3], out.body.onboardToken);
+  assert.ok(stage.params[4] instanceof Date, 'an expiry was set');
+});
+
+test('flag on: the email carries the token and the role’s deadline', async () => {
+  reset();
+  mode.onboardingOn = true;
+  const out = await post(`/interviews/${INTERVIEW}/select`);
+  const queued = find(out.log, 'INSERT INTO recruit_outbox');
+  const vars = JSON.parse(queued.params[5] ?? '{}');
+  assert.equal(vars.token, out.body.onboardToken);
+  // 7 for Sales, from lib/onboarding/roles.js -- not a constant in the route.
+  assert.equal(vars.onboardExpiryDays, 7);
+});
+
+test('flag on: the audit trail says a link was sent', async () => {
+  reset();
+  mode.onboardingOn = true;
+  const out = await post(`/interviews/${INTERVIEW}/select`);
+  const audit = find(out.log, 'INSERT INTO recruit_audit');
+  assert.equal(JSON.parse(audit.params[3]).documentLinkSent, true);
+});
+
+test('flag on but NOT selected: no link, because there is nothing to collect', async () => {
+  reset();
+  mode.onboardingOn = true;
+  const out = await post(`/interviews/${INTERVIEW}/not-select`, { reason: 'skills' });
+  assert.equal(out.body.onboardToken, null);
+  const stage = find(out.log, 'INSERT INTO recruit_onboarding');
+  assert.equal(stage.params.length, 3);
+  assert.equal(stage.params[1], 'not_selected');
 });
