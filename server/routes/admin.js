@@ -992,6 +992,12 @@ export function createAdminRouter() {
                 id_document_size_bytes = NULL,
                 resubmit_reason = $4,
                 resubmit_requested_at = now(),
+                -- Cleared with the new token, or the new link is never
+                -- chased: the reminder sweep only claims rows where this is
+                -- null, so a candidate reminded about their FIRST link would
+                -- have their second one expire in silence. A new token is a
+                -- new deadline and gets its own nudge.
+                reminder_sent_at = NULL,
                 updated_at = now()
           WHERE id = $1`,
         [row.id, minted.hash, tokenExpiry(tokenDaysFor(row.role)), reason],

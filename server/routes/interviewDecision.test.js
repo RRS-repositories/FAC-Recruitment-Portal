@@ -501,6 +501,14 @@ test('resubmit: the submission is cleared so the candidate can send it again', a
   // Back to 'selected': they have a live link and nothing submitted, which is
   // exactly where they were before.
   assert.match(update.sql, /stage = 'selected'/);
+  /*
+   * And the reminder stamp goes with it.
+   *
+   * The sweep only claims rows where reminder_sent_at is null, so a candidate
+   * who was reminded about their FIRST link would have their second one
+   * expire in silence. A new token is a new deadline and gets its own nudge.
+   */
+  assert.match(update.sql, /reminder_sent_at = NULL/);
 });
 
 test('resubmit: the reason reaches the candidate, unlike a not-selected reason', async () => {

@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Icon } from '@/components/ui/Icon';
+import { OnboardingDetail } from '@/features/dashboard/OnboardingDetail';
 import { adminOnboarding } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { usePageMeta } from '@/hooks/usePageMeta';
@@ -13,15 +14,20 @@ import { cn } from '@/lib/cn';
 /**
  * The onboarding pipeline — everyone who got past the interview.
  *
- * Phase 1 of the post-interview work reaches two stages, `selected` and
- * `not_selected`, so that is all this screen can show today. The later stages
- * are drawn, counted and filterable anyway: when Phase 2 starts writing them
- * the cards and the list need no change, and a zero card is itself worth
- * seeing — it says nobody is at that step, which a disappearing card does not.
+ * Every stage is drawn, counted and filterable, including the ones at zero: a
+ * card that disappears when its count is nil makes the row jump about and
+ * hides the fact that nobody is at that step.
  *
- * No actions here yet. Reviewing documents, sending a contract and marking
- * somebody hired all belong to stages this build cannot produce, and a button
- * that cannot work is worse than no button.
+ * ── What can be done from here ─────────────────────────────────────────────
+ *
+ * Opening a candidate shows their documents and bank details, and offers the
+ * two decisions that exist: approve what they sent, or ask again with a
+ * reason. Both live in OnboardingDetail, behind a deliberate click — the list
+ * itself never carries bank details or a document key.
+ *
+ * Sending a contract and marking somebody hired are still stages nothing can
+ * reach, so there is no button for them. A button that cannot work is worse
+ * than no button.
  */
 
 /** Pipeline order, matching recruit_hire_stage. */
@@ -75,6 +81,10 @@ export function OnboardingPage() {
   const [stage, setStage] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  // The onboarding record being looked at, or null. Held as an id rather than
+  // the row, so the dialog fetches the full record itself — the row in this
+  // list deliberately does not carry one.
+  const [openId, setOpenId] = useState(null);
 
   usePageMeta({ title: 'Onboarding — Beacon Legal Group' });
 
@@ -166,7 +176,10 @@ export function OnboardingPage() {
                   <th scope="col" className="px-3 py-3 font-semibold">Stage</th>
                   <th scope="col" className="px-3 py-3 font-semibold">Decided</th>
                   <th scope="col" className="px-3 py-3 font-semibold">By</th>
-                  <th scope="col" className="px-5 py-3 font-semibold">Interview</th>
+                  <th scope="col" className="px-3 py-3 font-semibold">Interview</th>
+                  <th scope="col" className="px-5 py-3 text-right font-semibold">
+                    <span className="sr-only">Review</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -194,8 +207,24 @@ export function OnboardingPage() {
                     <td className="px-3 py-4 text-[0.84rem] text-body">
                       {row.decided_by_email ?? '—'}
                     </td>
-                    <td className="px-5 py-4 text-[0.84rem] text-body">
+                    <td className="px-3 py-4 text-[0.84rem] text-body">
                       {row.interview_at ? formatDateTime(row.interview_at) : '—'}
+                    </td>
+                    <td className="px-5 py-4 text-right">
+                      {/* Not offered for a candidate who was not selected:
+                          there are no documents to see, the reason is already
+                          in the row, and opening a record is logged as a read
+                          of somebody's bank details. */}
+                      {row.stage === 'not_selected' ? null : (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => setOpenId(row.id)}
+                          aria-label={`Open ${row.full_name}'s onboarding record`}
+                        >
+                          {row.stage === 'documents_submitted' ? 'Review' : 'Open'}
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -209,9 +238,20 @@ export function OnboardingPage() {
         {total === 0
           ? 'Nothing here yet.'
           : `${total} candidate${total === 1 ? '' : 's'} in the pipeline.`}{' '}
-        Document collection, contracts and marking somebody hired arrive with the next phase —
-        until then this screen records the decision and who made it.
+        Contracts and marking somebody hired arrive with a later phase — until then this screen
+        carries the decision, the documents and who handled them.
       </p>
+
+      {openId ? (
+        <OnboardingDetail
+          id={openId}
+          onClose={() => setOpenId(null)}
+          // A decision changes a stage, so the cards and the list behind the
+          // dialog are now wrong. Reloaded without the skeleton, so the
+          // dialog does not sit over a flashing page.
+          onChanged={load}
+        />
+      ) : null}
     </AdminShell>
   );
 }

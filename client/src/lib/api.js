@@ -266,6 +266,70 @@ export const adminOnboarding = (stage) =>
   });
 
 /**
+ * One candidate's record, including their bank details in full.
+ *
+ * Separate from the list on purpose: the list never carries bank details or
+ * the document key, so opening one person's record is a deliberate act and
+ * the server logs it as one.
+ */
+export const adminOnboardingRecord = (id) =>
+  request(`/recruit/admin/onboarding/${encodeURIComponent(id)}`, { headers: withAuth() });
+
+/** The documents are good; let whatever comes next proceed. */
+export const adminApproveDocs = (id) =>
+  request(`/recruit/admin/onboarding/${encodeURIComponent(id)}/approve-docs`, {
+    method: 'POST',
+    headers: withAuth(),
+  });
+
+/**
+ * Ask for the documents again, with a reason the candidate reads.
+ *
+ * The server mints a new link, which is what kills the old one, and emails it
+ * with this reason quoted.
+ */
+export const adminRequestResubmit = (id, reason) =>
+  request(`/recruit/admin/onboarding/${encodeURIComponent(id)}/resubmit-docs`, {
+    method: 'POST',
+    headers: withAuth(),
+    body: { reason },
+  });
+
+/**
+ * The ID document, downloaded like the CV: it needs the auth header, so it
+ * cannot be a plain link.
+ *
+ * The server sends it as an attachment with an opaque type, so the manager's
+ * browser is never asked to interpret a candidate's file. The extension comes
+ * from the stored MIME type here rather than from anything the candidate
+ * named the file.
+ */
+export async function adminDownloadIdDocument(id, mime) {
+  const response = await fetch(
+    `/api/recruit/admin/onboarding/${encodeURIComponent(id)}/document`,
+    { headers: withAuth() },
+  );
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new ApiError(payload.error || 'Could not download that document.', {
+      status: response.status,
+      payload,
+    });
+  }
+
+  const EXT = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png' };
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `id-document.${EXT[mime] ?? 'bin'}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+/**
  * Every email the portal can send, rendered from sample data.
  *
  * Also reports whether mail is actually being delivered — the templates are
