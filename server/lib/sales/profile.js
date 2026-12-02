@@ -24,7 +24,18 @@ const CHOICES = {
   noticePeriod: SALES_DETAIL_OPTIONS.noticePeriods,
 };
 
+/**
+ * The one multi-select in the bag: the kit the role needs.
+ *
+ * Multipart sends a repeated field name, which arrives as an array -- but as a
+ * bare string when exactly one box is ticked, and as neither when none is.
+ * All three are the same answer shape to the rest of this module, so they are
+ * flattened here rather than at every call site.
+ */
+const MULTI = { equipment: SALES_DETAIL_OPTIONS.equipment };
+
 export const PROFILE_FIELDS = ['city', ...Object.keys(CHOICES)];
+export const PROFILE_MULTI_FIELDS = Object.keys(MULTI);
 
 /** Coerces to trimmed strings and drops anything not expected. */
 export function normaliseProfile(body) {
@@ -35,6 +46,24 @@ export function normaliseProfile(body) {
     // bug or a probe, never an answer.
     clean[field] = typeof raw === 'string' ? raw.trim() : '';
   }
+
+  for (const [field, options] of Object.entries(MULTI)) {
+    const raw = body?.[field];
+    const list = raw === undefined || raw === null ? [] : Array.isArray(raw) ? raw : [raw];
+    // Only values from the real list survive, and only once each: a tick the
+    // form could not have sent is dropped rather than stored, so counting
+    // "how many have power backup" counts answers somebody actually gave.
+    const kept = [];
+    for (const item of list) {
+      if (typeof item !== 'string') continue;
+      const value = item.trim();
+      if (options.includes(value) && !kept.includes(value)) kept.push(value);
+    }
+    // Stored in the list's own order, not the order they arrived, so two
+    // identical answers are identical rows.
+    clean[field] = options.filter((option) => kept.includes(option));
+  }
+
   return clean;
 }
 
@@ -77,5 +106,9 @@ export function profileForStorage(values) {
     experience: values.experience,
     heardFrom: values.heardFrom || null,
     noticePeriod: values.noticePeriod,
+    // Always an array, never null: "they ticked nothing" and "we never asked"
+    // are different facts, and only the array can tell them apart on an
+    // application submitted after this question existed.
+    equipment: values.equipment ?? [],
   };
 }

@@ -28,8 +28,11 @@ export function CvStep({
   onBack,
   onSubmit,
   titleRef,
+  requirementOptions = [],
+  requirementValue = [],
+  onRequirementChange,
 }) {
-  const { copy } = useRoleConfig();
+  const { copy, requirements } = useRoleConfig();
   const [error, setError] = useState('');
   const [reading, setReading] = useState(false);
   const inputRef = useRef(null);
@@ -104,6 +107,45 @@ export function CvStep({
             ×
           </button>
         </div>
+      ) : null}
+
+      {requirements && requirementOptions.length ? (
+        <fieldset className="reqs" disabled={submitting}>
+          <legend>
+            <b>{requirements.title}</b>
+            {requirements.sub ? <span>{requirements.sub}</span> : null}
+          </legend>
+
+          {requirementOptions.map((option) => {
+            const checked = requirementValue.includes(option);
+            return (
+              <label key={option} className={checked ? 'req is-on' : 'req'}>
+                <input
+                  type="checkbox"
+                  name={requirements.field}
+                  value={option}
+                  checked={checked}
+                  onChange={() =>
+                    onRequirementChange(
+                      // Kept in the offered order rather than click order, so
+                      // what is sent reads the same for every candidate.
+                      requirementOptions.filter((item) =>
+                        item === option ? !checked : requirementValue.includes(item),
+                      ),
+                    )
+                  }
+                />
+                <span>{option}</span>
+              </label>
+            );
+          })}
+
+          {/* Said plainly, and never used to block Submit: the honest answer is
+              worth more than four forced ticks. */}
+          <p className="warn danger" role="note">
+            {requirements.note}
+          </p>
+        </fieldset>
       ) : null}
 
       <Turnstile onToken={onCaptchaToken} className="turnstile-slot" />

@@ -140,7 +140,13 @@ function salesForm(over = {}, { cv = { buffer: PDF, name: 'cv.pdf' }, voice = { 
     voiceSource: 'recorded',
     ...over,
   };
-  for (const [key, value] of Object.entries(fields)) if (value !== undefined) form.append(key, value);
+  for (const [key, value] of Object.entries(fields)) {
+    if (value === undefined) continue;
+    // A multi-select (the equipment checkboxes) is sent the way a browser
+    // sends one: the same field name, once per ticked box.
+    if (Array.isArray(value)) for (const item of value) form.append(key, item);
+    else form.append(key, value);
+  }
   if (cv) form.append('cv', new Blob([cv.buffer]), cv.name);
   if (voice) form.append('voice', new Blob([voice.buffer]), voice.name);
   return form;
@@ -278,6 +284,41 @@ test('/: the sales role is refused there -- it has no voice note', async () => {
 
 // ── The sales route ─────────────────────────────────────────────────────────
 
+/*
+ * The requirement checkboxes, through the real multipart path.
+ *
+ * Worth a route test of its own rather than only a unit test on
+ * normaliseProfile: a multi-select is the one field whose wire shape differs
+ * from every other -- the same name repeated -- and the thing most likely to
+ * break it is the parser in front of us, not the normaliser behind.
+ */
+test('/sales: ticked requirement boxes are stored, in the list’s own order', async () => {
+  const result = await post(
+    `${base}/sales`,
+    salesForm({
+      equipment: ['Stable internet connection', 'Working laptop / computer'],
+    }),
+  );
+  assert.equal(result.status, 201);
+
+  const update = result.log.find((e) => e.sql.startsWith('UPDATE recruit_applicants SET profile'));
+  assert.deepEqual(JSON.parse(update.params[1]).equipment, [
+    'Working laptop / computer',
+    'Stable internet connection',
+  ]);
+});
+
+test('/sales: a requirement the form could not have offered is refused, not stored', async () => {
+  const result = await post(
+    `${base}/sales`,
+    salesForm({ equipment: ['Working laptop / computer', 'A company car'] }),
+  );
+  assert.equal(result.status, 201, 'the application is still accepted');
+
+  const update = result.log.find((e) => e.sql.startsWith('UPDATE recruit_applicants SET profile'));
+  assert.deepEqual(JSON.parse(update.params[1]).equipment, ['Working laptop / computer']);
+});
+
 test('/sales: a valid application stores the CV, the voice note and the profile', async () => {
   const result = await post(`${base}/sales`, salesForm());
   assert.equal(result.status, 201);
@@ -291,7 +332,9 @@ test('/sales: a valid application stores the CV, the voice note and the profile'
   const update = result.log.find((e) => e.sql.startsWith('UPDATE recruit_applicants SET profile'));
   assert.deepEqual(update.params, [
     APPLICANT,
-    JSON.stringify({ ...PROFILE }),
+    // This form ticks no requirement boxes, and that is stored as an empty
+    // array rather than null: "ticked nothing" is an answer.
+    JSON.stringify({ ...PROFILE, equipment: [] }),
     `${APPLICANT}/voice.webm`,
     'voice-note.webm',
     'audio/webm',

@@ -109,8 +109,23 @@ test('the sales payload: its own questions without weights, limits and dropdowns
     voiceMaxSeconds: 420,
     voiceMinSeconds: 10,
   });
-  assert.deepEqual(Object.keys(payload.detailOptions), ['qualifications', 'experience', 'heardFrom', 'noticePeriods']);
+  assert.deepEqual(Object.keys(payload.detailOptions), [
+    'qualifications',
+    'experience',
+    'heardFrom',
+    'noticePeriods',
+    // The requirement checkboxes on the CV step. Sent with the dropdowns, for
+    // the same reason they are: the form's boxes and the server's list of
+    // accepted values cannot then drift apart.
+    'equipment',
+  ]);
   assert.equal(payload.detailOptions, SALES_DETAIL_OPTIONS);
+  assert.deepEqual(payload.detailOptions.equipment, [
+    'Working laptop / computer',
+    'USB noise-cancelling headset with mic',
+    'Stable internet connection',
+    'Power backup / able to work through outages',
+  ]);
 });
 
 test('no score reaches the sales form, and the multi-selects are marked', () => {

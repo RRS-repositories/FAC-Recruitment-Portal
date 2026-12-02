@@ -237,4 +237,23 @@ export const SALES_DETAIL_OPTIONS = freeze({
   experience: ['None yet', 'Under 1 year', '1–2 years', '3–5 years', '5+ years'],
   heardFrom: ['LinkedIn', 'Pnet / Careers24', 'Indeed', 'Referral from a friend', 'Facebook', 'Other'],
   noticePeriods: ['Available immediately', '1 week', '2 weeks', '1 month', 'More than 1 month'],
+  /**
+   * What the role needs them to have. Multi-select: they tick what they
+   * actually have, so an unticked box is an answer and not a gap.
+   *
+   * Deliberately NOT a gate -- the form accepts an application with none of
+   * them ticked, and the step says plainly that missing any of these during
+   * training ends the contract. Forcing four ticks would only teach everyone
+   * to tick four boxes, which is the one outcome that makes the answer
+   * worthless to the manager reading it.
+   *
+   * The strings are the stored values, so edit them only with the knowledge
+   * that older applications keep the wording they were submitted with.
+   */
+  equipment: [
+    'Working laptop / computer',
+    'USB noise-cancelling headset with mic',
+    'Stable internet connection',
+    'Power backup / able to work through outages',
+  ],
 });
