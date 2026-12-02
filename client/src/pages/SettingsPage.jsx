@@ -59,6 +59,11 @@ const FLAG_COPY = {
     on: 'Emails are sent as things happen.',
     off: 'No email leaves the system. Applications and decisions are still recorded, and each unsent email is listed against the applicant so you can follow up by hand.',
   },
+  recruitment_onboarding: {
+    title: 'Collect documents from new hires',
+    on: 'A candidate marked Selected gets a secure link to send their ID and bank details.',
+    off: 'Selected candidates are told they have the job, but are not asked for anything. Collect their ID and bank details by email instead.',
+  },
   recruitment_noshow_rebook: {
     title: 'No-show re-book',
     on: '“Not attended” emails one final re-book link, valid 7 days. Missing that interview, or not re-booking in time, closes the application and adds the address to do-not-rehire.',
@@ -798,6 +803,28 @@ export function SettingsPage() {
                       channel will stay silent — no booking notice, and no joining link ten minutes
                       before.
                       {data.chatMissing?.length ? ` Not set: ${data.chatMissing.join(', ')}.` : ''}
+                    </p>
+                  ) : null}
+
+                  {/* The encryption key, whether or not the switch is on.
+                      Shown while it is off too, because that is the moment
+                      somebody is deciding to turn it on — and the switch will
+                      refuse until this is fixed. */}
+                  {data.onboardingMode === 'off' ? (
+                    <p className="mt-4 rounded-panel border border-amber-300 bg-amber-50 p-3.5 text-[0.85rem] leading-relaxed text-amber-900">
+                      <b className="font-semibold">
+                        Documents cannot be collected — there is no encryption key.
+                      </b>{' '}
+                      {data.onboardingMissing}{' '}
+                      Bank details are never stored unprotected, so until this is set on the server
+                      no document link is sent and the switch above will not turn on.
+                    </p>
+                  ) : data.flags?.recruitment_onboarding && data.onboardingRoles?.length === 0 ? (
+                    <p className="mt-4 rounded-panel border border-amber-300 bg-amber-50 p-3.5 text-[0.85rem] leading-relaxed text-amber-900">
+                      <b className="font-semibold">No role is set up to collect documents.</b>{' '}
+                      Collecting documents is switched on, but nothing asks for them — selected
+                      candidates will get no link. A role has to be added to the onboarding
+                      registry on the server.
                     </p>
                   ) : null}
                 </Card>

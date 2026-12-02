@@ -109,6 +109,37 @@ export const rescheduleBooking = (token, startsAt) =>
 export const cancelBooking = (token) =>
   request(`/recruit/book/${encodeURIComponent(token)}/cancel`, { method: 'POST' });
 
+/* ── Onboarding documents ─────────────────────────────────────────────────
+ * The same arrangement as booking above, and for the same reason: a tokenised
+ * page a selected candidate reaches from an email, with no account behind it.
+ * The token stays in the path.
+ */
+
+/**
+ * What the form needs to draw itself.
+ *
+ * The fields, their labels and the accepted file types all come from the
+ * server, so the form and the values the server accepts cannot drift apart.
+ */
+export const fetchOnboarding = (token) =>
+  request(`/recruit/onboard/${encodeURIComponent(token)}`);
+
+/**
+ * The submission: the ID document and the role's bank fields, in one request.
+ *
+ * Multipart, like the application, so it cannot half-succeed with the bank
+ * details stored and the ID lost. `fields` is passed through as the server
+ * named them — the client never hardcodes which fields a role asks for.
+ */
+export function submitOnboarding({ token, fields, idDocument, captchaToken }) {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(fields ?? {})) form.set(key, value ?? '');
+  if (idDocument) form.set('idDocument', idDocument, idDocument.name);
+  if (captchaToken) form.set('captchaToken', captchaToken);
+
+  return request(`/recruit/onboard/${encodeURIComponent(token)}`, { method: 'POST', body: form });
+}
+
 /* ── Admin ────────────────────────────────────────────────────────────────
  * The token is held in sessionStorage rather than localStorage: it should not
  * outlive the browser session, and an admin who closes the tab should be

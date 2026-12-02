@@ -28,6 +28,10 @@ const TemplatesPage = lazy(() => import('@/pages/TemplatesPage'));
 const SettingsPage = lazy(() => import('@/pages/SettingsPage'));
 const CalendarPage = lazy(() => import('@/pages/CalendarPage'));
 const OnboardingPage = lazy(() => import('@/pages/OnboardingPage'));
+// The candidate's own document page, which is a different thing from the
+// manager's pipeline above despite the neighbouring name: OnboardPage is
+// public and tokenised, OnboardingPage sits behind /admin.
+const OnboardPage = lazy(() => import('@/pages/OnboardPage'));
 const BookingPage = lazy(() => import('@/pages/BookingPage'));
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'));
 const PrivacyPage = lazy(() => import('@/pages/PrivacyPage'));
@@ -98,6 +102,14 @@ export default function App() {
             The one in new emails follows PUBLIC_BASE_URL. */}
         <Route path="/book/:token" element={split(BookingPage)} />
         <Route path="/recruitment/book/:token" element={split(BookingPage)} />
+
+        {/* Both, for the same reason as booking. The link in the Selected
+            email follows PUBLIC_BASE_URL, which ends in /recruitment — the
+            bare path is here so that a link which loses the prefix, or is
+            typed from a phone, still reaches the page rather than a 404. */}
+        <Route path="/onboard/:token" element={split(OnboardPage)} />
+        <Route path="/recruitment/onboard/:token" element={split(OnboardPage)} />
+
         <Route path="/admin" element={split(DashboardPage)} />
         {/* The same applicants page, one role at a time — the per-role links in
             the admin menu. The page reads the role from the URL; an unknown

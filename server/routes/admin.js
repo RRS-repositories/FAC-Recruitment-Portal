@@ -26,10 +26,10 @@ import {
   notifyNoShow,
 } from '../lib/notify.js';
 import { isDeclineReason, NO_REASON } from '../../shared/declineReasons.js';
-import { collectsDocuments } from '../lib/onboarding/roles.js';
+import { collectsDocuments, onboardingRoleKeys } from '../lib/onboarding/roles.js';
 import { bankForManager, detailColumns, tokenDaysFor } from '../lib/onboarding/record.js';
 import { deleteIdDocument, idDocumentExists, resolveIdDocument } from '../lib/onboarding/documents.js';
-import { onboardKeyReady } from '../lib/onboardCrypto.js';
+import { onboardKeyProblem, onboardKeyReady } from '../lib/onboardCrypto.js';
 import {
   isNotSelectedReason,
   noteForStorage,
@@ -586,6 +586,17 @@ export function createAdminRouter() {
         // posted to the channel" from "posting was never switched on".
         chatMode: chatMode(),
         chatMissing: chatMissing(),
+        // Same reason a fourth time, and the sharpest case of it. Without a
+        // usable key no document link is ever minted, so every selected
+        // candidate silently gets the Selected email with no link in it --
+        // which looks exactly like a feature nobody has used yet. Settings
+        // says the key is missing, and the switch below refuses to turn
+        // onboarding on until it is there.
+        onboardingMode: onboardKeyReady() ? 'on' : 'off',
+        onboardingMissing: onboardKeyProblem(),
+        // Which roles collect documents at all, from the registry rather than
+        // a list typed here, so switching a role on cannot leave this stale.
+        onboardingRoles: onboardingRoleKeys(),
         retention: { months, dueCount: due.length },
       });
     } catch (error) {
@@ -1082,6 +1093,25 @@ export function createAdminRouter() {
     if (!FLAGS.includes(req.params.name)) {
       return res.status(404).json({ ok: false, error: 'No such setting.' });
     }
+    /*
+     * Onboarding cannot be switched on without a key.
+     *
+     * Not a style preference: with the flag on and no key, a manager pressing
+     * Selected sends the candidate a Selected email with no document link in
+     * it, and nothing anywhere says why. The switch is the last moment this
+     * can be refused where somebody is present to read the reason -- so it is
+     * refused here, in words naming the variable to set.
+     *
+     * Switching it OFF is always allowed. A degraded feature must never be
+     * impossible to stop.
+     */
+    if (req.params.name === 'recruitment_onboarding' && req.body?.enabled === true) {
+      const problem = onboardKeyProblem();
+      if (problem) {
+        return res.status(409).json({ ok: false, error: problem });
+      }
+    }
+
     try {
       const enabled = await setFlag(req.params.name, req.body?.enabled === true);
       console.log(
