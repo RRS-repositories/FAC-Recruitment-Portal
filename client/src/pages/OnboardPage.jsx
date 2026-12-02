@@ -153,6 +153,20 @@ export function OnboardPage() {
 
   const [values, setValues] = useState({});
   const [file, setFile] = useState(null);
+  /*
+   * An object URL for the chosen image, so they can see what they are about
+   * to send.
+   *
+   * This is the cheapest thing on the page that prevents a resubmission: the
+   * commonest reason a manager asks again is a photo too dark or too blurry
+   * to read, and the candidate is the only person who can tell before it is
+   * sent. Without a preview they find out days later, by email.
+   *
+   * Images only. A PDF would have to be embedded to be shown, and embedding
+   * a candidate's own file is exactly what the manager's download endpoint
+   * refuses to do -- the same reasoning applies on this side.
+   */
+  const [preview, setPreview] = useState(null);
   const [reading, setReading] = useState(false);
   const [fileError, setFileError] = useState('');
   const [invalid, setInvalid] = useState([]);
@@ -192,6 +206,18 @@ export function OnboardPage() {
     if (submitError) errorRef.current?.focus();
   }, [submitError]);
 
+  /*
+   * Releases the object URL when it is replaced, cleared, or the page goes.
+   *
+   * An object URL pins the whole file in memory until it is revoked, and this
+   * one holds a photograph of somebody's passport. Choosing three files in a
+   * row without this would keep all three.
+   */
+  useEffect(() => {
+    if (!preview) return undefined;
+    return () => URL.revokeObjectURL(preview);
+  }, [preview]);
+
   const bankFields = data?.bankFields ?? [];
   const idDocument = data?.idDocument ?? null;
 
@@ -208,7 +234,11 @@ export function OnboardPage() {
       // Copied into memory at selection time: a phone can revoke the picked
       // file's handle before Submit, and the upload then fails minutes later
       // with no reply at all.
-      setFile(await readIntoMemory(picked));
+      const held = await readIntoMemory(picked);
+      setFile(held);
+      // Built from the in-memory copy, not the original handle, so the
+      // preview cannot outlive the bytes it is showing.
+      setPreview(held.type?.startsWith('image/') ? URL.createObjectURL(held) : null);
     } catch {
       setFileError('We couldn’t read that file. Please choose it again.');
     } finally {
@@ -255,6 +285,7 @@ export function OnboardPage() {
       // can no longer happen — the link is single use.
       setValues({});
       setFile(null);
+      setPreview(null);
       setDone(true);
     } catch (failure) {
       /*
@@ -404,19 +435,48 @@ export function OnboardPage() {
             />
 
             {file ? (
-              <div className="mt-3 flex items-center gap-2 rounded-control bg-lav px-4 py-3 text-[0.88rem]">
-                <Icon name="file" size={16} aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate font-semibold text-ink">{file.name}</span>
-                <span className="shrink-0 text-muted tabular">{MB(file.size)} MB</span>
-                <button
-                  type="button"
-                  onClick={() => setFile(null)}
-                  disabled={submitting}
-                  aria-label={`Remove ${file.name}`}
-                  className="shrink-0 rounded p-1 text-muted hover:text-danger focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet"
-                >
-                  <Icon name="close" size={16} aria-hidden="true" />
-                </button>
+              <div className="mt-3 rounded-control bg-lav p-3">
+                <div className="flex items-center gap-2 text-[0.88rem]">
+                  <Icon name="file" size={16} aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate font-semibold text-ink">{file.name}</span>
+                  <span className="shrink-0 text-muted tabular">{MB(file.size)} MB</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFile(null);
+                      setPreview(null);
+                    }}
+                    disabled={submitting}
+                    aria-label={`Remove ${file.name}`}
+                    className="shrink-0 rounded p-1 text-muted hover:text-danger focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet"
+                  >
+                    <Icon name="close" size={16} aria-hidden="true" />
+                  </button>
+                </div>
+
+                {preview ? (
+                  <>
+                    {/* Capped in height so a portrait phone photo cannot push
+                        the form off the screen. object-contain, never cover:
+                        cropping the preview would hide the very edge of a
+                        document that is cut off, which is the problem the
+                        preview exists to catch. */}
+                    <img
+                      src={preview}
+                      alt="The document you have chosen, as we will receive it"
+                      className="mt-3 max-h-64 w-full rounded-control bg-white object-contain"
+                    />
+                    <p className="mt-2 text-[0.8rem] leading-relaxed text-muted">
+                      Please check it is the right way up, fully in frame, and that the text can
+                      be read. A blurry photo is the usual reason we have to ask again.
+                    </p>
+                  </>
+                ) : (
+                  <p className="mt-2 text-[0.8rem] leading-relaxed text-muted">
+                    We can’t show a preview of a PDF here — please make sure you chose the right
+                    file.
+                  </p>
+                )}
               </div>
             ) : null}
 
