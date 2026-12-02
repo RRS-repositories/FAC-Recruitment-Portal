@@ -224,6 +224,17 @@ export const adminReissueLink = (id) =>
   });
 
 /**
+ * The onboarding pipeline: everyone past the interview, and the counts.
+ *
+ * `stage` narrows to one step; anything the server does not recognise is
+ * ignored rather than refused, so a stale bookmark still loads.
+ */
+export const adminOnboarding = (stage) =>
+  request(`/recruit/admin/onboarding${stage ? `?stage=${encodeURIComponent(stage)}` : ''}`, {
+    headers: withAuth(),
+  });
+
+/**
  * Every email the portal can send, rendered from sample data.
  *
  * Also reports whether mail is actually being delivered — the templates are

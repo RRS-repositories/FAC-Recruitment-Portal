@@ -77,6 +77,24 @@ const AI_LEVELS = new Set(['clean', 'possible', 'ai_used']);
  */
 const INTERVIEW_FILTERS = new Set(['invited', 'booked', 'no_show']);
 
+/*
+ * The hiring stages, in pipeline order. Mirrors recruit_hire_stage in
+ * recruit_019 -- the enum is the source of truth, and this is the order the
+ * stat cards are drawn in, which SQL has no opinion about.
+ *
+ * Only the first two are reachable today; the rest arrive with the onboarding
+ * phases, and are listed now so the screen needs no change when they do.
+ */
+const HIRE_STAGES = new Set([
+  'selected',
+  'not_selected',
+  'documents_submitted',
+  'documents_approved',
+  'contract_sent',
+  'contract_signed',
+  'hired',
+]);
+
 const LIST = `
   SELECT a.id, a.created_at, a.role, a.full_name, a.email, a.phone,
          a.rule_score, a.final_score, a.status, a.duration_sec,
@@ -698,6 +716,58 @@ export function createAdminRouter() {
    * availability rules, the bookings and the blocked periods. Blocking time
    * from it goes through the same endpoint the settings screen uses.
    */
+
+  /**
+   * The onboarding pipeline: everyone who got past the interview.
+   *
+   * One query for the rows and one for the counts, rather than counting in
+   * JavaScript over a page of rows — the stat cards are about every candidate
+   * in the pipeline, not the twenty-five being shown, and those are different
+   * numbers the moment there are more than twenty-five.
+   *
+   * Only `selected` and `not_selected` are reachable today. The later stages
+   * are selected for and counted anyway, so the screen needs no change when
+   * Phase 2 starts writing them.
+   */
+  router.get('/onboarding', async (req, res) => {
+    // An allow-list, like the applicants list's filters: anything else means
+    // no narrowing rather than an error, so a stale bookmark still works.
+    const stage = HIRE_STAGES.has(req.query.stage) ? req.query.stage : null;
+
+    try {
+      const { rows } = await pool.query(
+        `SELECT o.id, o.stage::text AS stage, o.decided_at, o.stage_changed_at,
+                adm.email AS decided_by_email,
+                i.id AS interview_id, i.starts_at AS interview_at,
+                i.not_selected_reason, i.not_selected_note,
+                a.id AS applicant_id, a.full_name, a.email, a.role
+           FROM recruit_onboarding o
+           JOIN recruit_interviews i ON i.id = o.interview_id
+           JOIN recruit_applicants a ON a.id = i.applicant_id
+           LEFT JOIN recruit_admins adm ON adm.id = o.decided_by
+          WHERE ($1::text IS NULL OR o.stage::text = $1)
+          ORDER BY o.stage_changed_at DESC
+          LIMIT 200`,
+        [stage],
+      );
+
+      // Every stage, including the ones at zero: a card that disappears when
+      // its count is nil makes the row jump about and hides the fact that
+      // nobody is at that step.
+      const { rows: counts } = await pool.query(
+        `SELECT stage::text AS stage, count(*)::int AS n
+           FROM recruit_onboarding GROUP BY stage`,
+      );
+      const byStage = Object.fromEntries([...HIRE_STAGES].map((s) => [s, 0]));
+      for (const row of counts) byStage[row.stage] = row.n;
+
+      return res.json({ ok: true, stage, counts: byStage, candidates: rows });
+    } catch (error) {
+      console.error('[fac-recruit] onboarding list failed:', error.message);
+      return res.status(503).json({ ok: false, error: 'Could not load the onboarding pipeline.' });
+    }
+  });
+
   router.get('/calendar', async (req, res) => {
     try {
       const { rows } = await pool.query(

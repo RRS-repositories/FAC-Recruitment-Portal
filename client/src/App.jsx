@@ -27,6 +27,7 @@ const DashboardPage = lazy(() => import('@/pages/DashboardPage'));
 const TemplatesPage = lazy(() => import('@/pages/TemplatesPage'));
 const SettingsPage = lazy(() => import('@/pages/SettingsPage'));
 const CalendarPage = lazy(() => import('@/pages/CalendarPage'));
+const OnboardingPage = lazy(() => import('@/pages/OnboardingPage'));
 const BookingPage = lazy(() => import('@/pages/BookingPage'));
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'));
 const PrivacyPage = lazy(() => import('@/pages/PrivacyPage'));
@@ -105,6 +106,7 @@ export default function App() {
         <Route path={ROLE_APPLICANTS_BASE} element={<Navigate to={APPLICANTS_PATH} replace />} />
         <Route path="/admin/templates" element={split(TemplatesPage)} />
         <Route path="/admin/calendar" element={split(CalendarPage)} />
+        <Route path="/admin/onboarding" element={split(OnboardingPage)} />
         <Route path="/admin/settings" element={split(SettingsPage)} />
 
         {/* The shapes these pages used to have. Kept working rather than

@@ -269,3 +269,65 @@ test('without a session, neither endpoint does anything', async () => {
     assert.equal(statements(log).includes('BEGIN'), false);
   }
 });
+
+// ── GET /admin/onboarding ───────────────────────────────────────────────────
+
+const get = async (path) => {
+  log = [];
+  const res = await fetch(`${base}${path}`, { headers: { authorization: `Bearer ${token}` } });
+  return { status: res.status, body: await res.json(), log };
+};
+
+test('the pipeline lists rows and counts every stage', async () => {
+  reset();
+  const out = await get('/onboarding');
+  assert.equal(out.status, 200);
+  assert.equal(out.body.ok, true);
+
+  // Every stage, including the ones at zero: a card that vanishes when its
+  // count is nil hides the fact that nobody is at that step.
+  assert.deepEqual(Object.keys(out.body.counts), [
+    'selected',
+    'not_selected',
+    'documents_submitted',
+    'documents_approved',
+    'contract_sent',
+    'contract_signed',
+    'hired',
+  ]);
+  for (const n of Object.values(out.body.counts)) assert.equal(n, 0);
+});
+
+test('the counts are over the whole pipeline, not the page of rows', async () => {
+  reset();
+  const out = await get('/onboarding');
+  // Two queries: one for the rows, one for the counts. Counting in JavaScript
+  // over a page of 200 would give a different number the moment there are more.
+  const sql = statements(out.log);
+  assert.ok(sql.some((s) => s.includes('FROM recruit_onboarding o JOIN recruit_interviews i')));
+  assert.ok(sql.some((s) => s.includes('GROUP BY stage')));
+});
+
+test('a stage filter is passed to the query', async () => {
+  reset();
+  const out = await get('/onboarding?stage=selected');
+  assert.equal(out.status, 200);
+  assert.equal(out.body.stage, 'selected');
+  const listed = out.log.find((e) => e.sql.includes('FROM recruit_onboarding o JOIN'));
+  assert.equal(listed.params[0], 'selected');
+});
+
+test('a stage the server does not know is ignored, not refused', async () => {
+  reset();
+  // A stale bookmark should still load the pipeline rather than error.
+  const out = await get('/onboarding?stage=promoted_to_partner');
+  assert.equal(out.status, 200);
+  assert.equal(out.body.stage, null);
+  const listed = out.log.find((e) => e.sql.includes('FROM recruit_onboarding o JOIN'));
+  assert.equal(listed.params[0], null);
+});
+
+test('the pipeline needs a session', async () => {
+  const res = await fetch(`${base}/onboarding`);
+  assert.equal(res.status, 401);
+});
