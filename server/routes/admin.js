@@ -17,8 +17,20 @@ import { writtenQuestionsFor } from '../lib/roles.js';
 import { publicQuestionsFor } from '../lib/questions.js';
 import { parseRange, voiceContentType, voiceFilename } from '../lib/voiceDownload.js';
 import { generateBookingToken, tokenExpiry } from '../lib/bookingToken.js';
-import { notifyCancelledByUs, notifyDecision, notifyMeetingLink, notifyNoShow } from '../lib/notify.js';
+import {
+  notifyCancelledByUs,
+  notifyDecision,
+  notifyInterviewDecision,
+  notifyMeetingLink,
+  notifyNoShow,
+} from '../lib/notify.js';
 import { isDeclineReason, NO_REASON } from '../../shared/declineReasons.js';
+import {
+  isNotSelectedReason,
+  noteForStorage,
+  NO_REASON as NOT_SELECTED_NO_REASON,
+  reasonForStorage,
+} from '../../shared/notSelectedReasons.js';
 import { cancelPendingFor, historyFor } from '../lib/outbox.js';
 import { describeTemplates } from '../lib/templates.js';
 import { mailMode } from '../lib/mailer.js';
@@ -998,6 +1010,147 @@ export function createAdminRouter() {
       client.release();
     }
   });
+
+
+  /**
+   * The post-interview decision: selected, or not.
+   *
+   * Separate from PATCH /applications/:id, which decides the APPLICATION
+   * (invite to interview, or not). This decides the INTERVIEW, after it
+   * happened. Different question, different consequences, so a different
+   * endpoint and a different table rather than a third value on the
+   * application's status.
+   *
+   * Both answers:
+   *   · require the interview to be `attended`. A decision about an interview
+   *     nobody recorded as attended is a decision about something that may not
+   *     have happened.
+   *   · write one row to recruit_onboarding. The unique index on interview_id
+   *     is what stops a double click, or two managers at once, producing two
+   *     decisions — we insert and let the database refuse, rather than
+   *     checking first and racing anyway.
+   *   · record who decided in recruit_audit as well as on the row.
+   *   · queue the candidate's email in the same transaction, so a decision
+   *     that rolls back leaves no email behind, and nobody is decided about in
+   *     silence.
+   *
+   * No document-collection link is minted here. That is Phase 2: the columns
+   * to hold its token, the page to submit to, and the encryption key that is
+   * the precondition for switching it on all arrive together. Until then the
+   * Selected email renders its no-link shape, which still tells the candidate
+   * they were selected — see recruit.interview.selected.
+   */
+  const decideInterview = (selected) => async (req, res) => {
+    /*
+     * Why, when not selecting. Recorded for the team and the audit trail, and
+     * never sent to the candidate — see shared/notSelectedReasons.js.
+     *
+     * An unrecognised code is refused rather than quietly stored: a code the
+     * dropdown no longer offers is a record nobody can read back.
+     */
+    let reasonCode = null;
+    let reasonNote = null;
+    if (!selected) {
+      const asked = typeof req.body?.reason === 'string' ? req.body.reason : NOT_SELECTED_NO_REASON;
+      if (!isNotSelectedReason(asked)) {
+        return res.status(400).json({ ok: false, error: 'That is not a reason we recognise.' });
+      }
+      reasonCode = reasonForStorage(asked);
+      if (asked === 'other') {
+        reasonNote = noteForStorage('other', req.body?.reasonNote);
+        if (!reasonNote) {
+          return res.status(400).json({ ok: false, error: 'Please write the reason, or choose No reason.' });
+        }
+      }
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      // The interview, its applicant, and the attendance gate, in one query.
+      const { rows } = await client.query(
+        `UPDATE recruit_interviews i
+            SET not_selected_reason = $2, not_selected_note = $3
+           FROM recruit_applicants a
+          WHERE i.id = $1 AND a.id = i.applicant_id AND i.status = 'attended'
+         RETURNING i.id AS interview_id, a.id AS applicant_id,
+                   a.full_name, a.email, a.role`,
+        [req.params.id, reasonCode, reasonNote],
+      );
+
+      if (!rows[0]) {
+        await client.query('ROLLBACK');
+        // No such interview, or it is not marked attended. Both mean "your
+        // view is stale", which is what the message should say.
+        return res.status(409).json({
+          ok: false,
+          error: 'That interview is not marked as attended, or no longer exists.',
+        });
+      }
+      const row = rows[0];
+
+      try {
+        await client.query(
+          `INSERT INTO recruit_onboarding (interview_id, stage, decided_by)
+           VALUES ($1, $2, $3)`,
+          // decided_by is null for a bootstrap (env) admin, which carries no
+          // id. The audit row below always has the email either way.
+          [row.interview_id, selected ? 'selected' : 'not_selected', req.admin.id ?? null],
+        );
+      } catch (error) {
+        // 23505 is unique_violation: idx_recruit_onboarding_one_per_interview.
+        if (error?.code !== '23505') throw error;
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          ok: false,
+          error: 'That interview has already been decided.',
+        });
+      }
+
+      await client.query(
+        `INSERT INTO recruit_audit (applicant_id, actor_email, action, payload)
+         VALUES ($1, $2, $3, $4)`,
+        [
+          row.applicant_id,
+          req.admin.email,
+          selected ? 'interview_selected' : 'interview_not_selected',
+          // The row holds the current state; the trail holds what was decided
+          // and why at the moment it was decided, which is the question
+          // anybody actually asks later.
+          JSON.stringify({
+            decidedBy: req.admin.email,
+            interviewId: row.interview_id,
+            reason: reasonCode,
+            note: reasonNote,
+          }),
+        ],
+      );
+
+      await notifyInterviewDecision(client, {
+        applicant: {
+          id: row.applicant_id,
+          full_name: row.full_name,
+          email: row.email,
+          role: row.role,
+        },
+        interviewId: row.interview_id,
+        selected,
+      });
+
+      await client.query('COMMIT');
+      return res.json({ ok: true, stage: selected ? 'selected' : 'not_selected' });
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[fac-recruit] interview decision failed:', error.message);
+      return res.status(503).json({ ok: false, error: 'Could not record that decision.' });
+    } finally {
+      client.release();
+    }
+  };
+
+  router.post('/interviews/:id/select', decideInterview(true));
+  router.post('/interviews/:id/not-select', decideInterview(false));
 
   /**
    * Reissues a booking link.

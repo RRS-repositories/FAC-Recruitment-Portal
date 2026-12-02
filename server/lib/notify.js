@@ -356,3 +356,36 @@ export const notifyNoShowFinal = (client, { applicant, interviewId }) =>
     interviewId,
     dedupeKey: dedupeKey('noshow-final', interviewId),
   });
+
+/**
+ * The post-interview decision (recruit.interview.selected / .not_selected).
+ *
+ * One function for both, because they are one decision with two answers and
+ * keying them separately is how you end up sending both.
+ *
+ * `onboardToken` is the link to submit ID and bank details. It is null until
+ * document collection is configured, and the template renders without a link
+ * in that case rather than showing a dead one -- so a candidate selected
+ * before that feature exists is still told they were selected.
+ *
+ * The reason a candidate was not selected is deliberately NOT passed here.
+ * It is recorded against the interview and in the audit trail, for the team;
+ * shared/notSelectedReasons.js carries no candidate-facing wording and the
+ * template has nothing to put it in. See that module's header for why.
+ */
+export function notifyInterviewDecision(
+  client,
+  { applicant, interviewId, selected, onboardToken = null, onboardExpiryDays = null },
+) {
+  return enqueue(client, {
+    template: selected ? 'recruit.interview.selected' : 'recruit.interview.not_selected',
+    toEmail: applicant.email,
+    toName: applicant.full_name,
+    applicantId: applicant.id,
+    interviewId,
+    vars: selected && onboardToken ? { token: onboardToken, onboardExpiryDays } : {},
+    // Keyed on the interview and the answer, so the two answers cannot both be
+    // queued for one interview, and a second click cannot queue a second copy.
+    dedupeKey: dedupeKey('interview-decision', interviewId, selected ? 'selected' : 'not_selected'),
+  });
+}
