@@ -194,6 +194,24 @@ export const adminDecide = (id, status, why) =>
   });
 
 /**
+ * The decision after the interview: selected, or not.
+ *
+ * Takes the INTERVIEW's id, not the applicant's — the decision is about the
+ * interview that was attended, which is also why the server refuses it for an
+ * interview that is not marked attended.
+ *
+ * `why` is only meaningful when not selecting — `{ reason, reasonNote }`,
+ * where the note is used only when the reason is 'other'. The reason is
+ * recorded for the team and never sent to the candidate.
+ */
+export const adminInterviewDecision = (interviewId, selected, why) =>
+  request(`/recruit/admin/interviews/${interviewId}/${selected ? 'select' : 'not-select'}`, {
+    method: 'POST',
+    body: !selected && why ? { reason: why.reason, reasonNote: why.reasonNote } : {},
+    headers: withAuth(),
+  });
+
+/**
  * A fresh booking link for an accepted applicant.
  *
  * The previous one stops working — which is the point when the reason for

@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/Button';
 import { ApplicantRow } from '@/features/dashboard/ApplicantRow';
 import { AdminSignIn } from '@/features/dashboard/AdminSignIn';
 import { NotAttendedModal } from '@/features/dashboard/NotAttendedModal';
+import { HireDecisionModal } from '@/features/dashboard/HireDecisionModal';
 import { ROLES } from '@/data/roles';
 import {
   APPLICANTS_PATH,
@@ -194,6 +195,9 @@ export function DashboardPage() {
   const [noShowRebook, setNoShowRebook] = useState(false);
   const [rebooks, setRebooks] = useState(null);
   const [notAttending, setNotAttending] = useState(null);
+  // { applicant, selected } -- one object, so the dialog can never be open
+  // without knowing which of the two answers it is confirming.
+  const [hireDecision, setHireDecision] = useState(null);
 
   // Filtering happens server-side — the list is paged, so filtering the
   // twenty-five rows in hand would silently ignore every match on page two.
@@ -846,6 +850,7 @@ export function DashboardPage() {
                     onReissue={reissue}
                     onAttendance={markAttendance}
                     onNotAttended={setNotAttending}
+                    onHireDecision={(who, selected) => setHireDecision({ applicant: who, selected })}
                     noShowRebook={noShowRebook}
                     focus={applicant.id === focusId}
                   />
@@ -1060,6 +1065,21 @@ export function DashboardPage() {
           applicant={notAttending}
           onClose={() => setNotAttending(null)}
           onDone={notAttendedDone}
+        />
+      ) : null}
+
+      {hireDecision ? (
+        <HireDecisionModal
+          applicant={hireDecision.applicant}
+          selected={hireDecision.selected}
+          onClose={() => setHireDecision(null)}
+          onDone={() => {
+            setHireDecision(null);
+            setActionError('');
+            // Reload rather than patching the row: the decision changes the
+            // Decision cell, and the list is the thing that knows.
+            load();
+          }}
         />
       ) : null}
 

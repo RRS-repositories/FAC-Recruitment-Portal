@@ -86,7 +86,15 @@ const LIST = `
          -- managers live on -- cannot break if code lands before recruit_015.
          COALESCE((to_jsonb(a) ->> 'do_not_rehire')::boolean, false) AS do_not_rehire,
          to_jsonb(a) ->> 'do_not_rehire_reason' AS do_not_rehire_reason,
+         i.id AS interview_id,
          i.status AS interview_status, i.starts_at AS interview_at,
+         -- The post-interview decision, if one has been taken (recruit_019).
+         -- Referenced plainly rather than through to_jsonb because this is a
+         -- missing TABLE, not a missing column, and no trick hides that: the
+         -- deploy applies migrations before restarting, which is the procedure
+         -- in the runbook and the order this depends on.
+         (SELECT o.stage::text FROM recruit_onboarding o
+           WHERE o.interview_id = i.id) AS hire_stage,
          -- The no-show re-book's chips: whether the latest interview is a final
          -- chance, when its link runs out, and how many interviews were missed.
          -- Same to_jsonb rule as above.
@@ -96,7 +104,7 @@ const LIST = `
            WHERE n.applicant_id = a.id AND n.status = 'no_show') AS no_show_count
     FROM recruit_applicants a
     LEFT JOIN LATERAL (
-      SELECT li.status, li.starts_at, li.token_expires_at,
+      SELECT li.id, li.status, li.starts_at, li.token_expires_at,
              COALESCE((to_jsonb(li) ->> 'is_final_chance')::boolean, false) AS is_final_chance
         FROM recruit_interviews li
        WHERE li.applicant_id = a.id

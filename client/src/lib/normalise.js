@@ -55,6 +55,12 @@ export function normaliseApplicant(row) {
     // state — it is "not invited", which the badge already knows how to draw.
     interviewStatus: row.interview_status ?? 'not_invited',
     interviewAt: row.interview_at ?? null,
+    // The interview's own id, so the post-interview decision can act on it.
+    interviewId: row.interview_id ?? null,
+    // The post-interview decision, or null when none has been taken. Null is
+    // the honest default: an older server that does not send this reads as
+    // "not decided yet", which is what it was before the feature existed.
+    hireStage: row.hire_stage ?? null,
     // The no-show re-book. Strictly true only, so an older server that does
     // not send these reads as "no re-book", never as a final chance.
     interviewFinalChance: row.interview_final_chance === true,
