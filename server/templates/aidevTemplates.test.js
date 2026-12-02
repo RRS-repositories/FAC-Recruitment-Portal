@@ -15,8 +15,11 @@ import { notifyDecision } from '../lib/notify.js';
 
 const AIDEV = ['recruit.aidev.accept', 'recruit.aidev.decline'];
 
-test('TEMPLATE_COUNT covers the two new templates', () => {
-  assert.equal(TEMPLATE_COUNT, 22);
+test('the two AI Developer templates are registered and counted', () => {
+  // The absolute total is pinned once, in decisionEmails.test.js. It used to be
+  // pinned here too, which meant adding a template anywhere else failed this
+  // test about AI Developer -- a tripwire in the wrong room. What matters here
+  // is that these two keys exist and the count is consistent with the registry.
   assert.equal(templateKeys().length, TEMPLATE_COUNT);
   for (const key of AIDEV) assert.ok(templateKeys().includes(key), key);
 });
