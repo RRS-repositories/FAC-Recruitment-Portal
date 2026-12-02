@@ -103,10 +103,16 @@ export default function App() {
         <Route path="/book/:token" element={split(BookingPage)} />
         <Route path="/recruitment/book/:token" element={split(BookingPage)} />
 
-        {/* Both, for the same reason as booking. The link in the Selected
-            email follows PUBLIC_BASE_URL, which ends in /recruitment — the
-            bare path is here so that a link which loses the prefix, or is
-            typed from a phone, still reaches the page rather than a 404. */}
+        {/* Both, matching how booking does it. Links in the Selected email
+            follow PUBLIC_BASE_URL, which must end in /recruitment, so the
+            prefixed route is the one that is actually used.
+
+            The bare path is the SPA half of a pair: in production nginx only
+            serves index.html under /recruitment and /admin, so /onboard/:token
+            reaches nothing there — exactly as /book/:token does not. It is
+            kept so the route exists if that rule is ever widened, and so the
+            path works in development, not as a fallback that rescues a link
+            which lost its prefix. It would not. */}
         <Route path="/onboard/:token" element={split(OnboardPage)} />
         <Route path="/recruitment/onboard/:token" element={split(OnboardPage)} />
 
