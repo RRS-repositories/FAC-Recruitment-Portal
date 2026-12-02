@@ -45,11 +45,27 @@ import { cn } from '@/lib/cn';
  * lives here with the rest of the copy, as the booking page does it.
  */
 const DEAD_LINK = {
+  /*
+   * Deliberately covers two cases in one sentence, because the server cannot
+   * tell them apart and must not pretend to.
+   *
+   * The token is stored only as a hash, and the hash is cleared the moment
+   * documents are submitted -- which is what makes the link single use. So a
+   * candidate who has already sent everything and a candidate whose link ran
+   * out unused both arrive here as "no such token".
+   *
+   * Saying "expired" alone was wrong for the commoner of the two: somebody
+   * who had just sent their bank details was told to ask for a new link, and
+   * would reasonably wonder whether anything had arrived. Naming both
+   * possibilities is the honest version of what we actually know.
+   */
   expired: {
     icon: 'clock',
-    tone: 'warn',
-    title: 'This link has expired',
-    body: 'Links to this page are valid for a limited time. Just reply to our email and we’ll send you a new one — nothing is lost.',
+    // Neutral, not a warning: for most people reaching this the submission
+    // worked, and amber on a page about their bank details reads as a problem.
+    tone: 'neutral',
+    title: 'This link has already been used, or has expired',
+    body: 'If you’ve already sent your documents there’s nothing more to do.',
   },
   already_submitted: {
     icon: 'check',
