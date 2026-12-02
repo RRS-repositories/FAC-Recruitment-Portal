@@ -21,6 +21,7 @@ const { issueToken } = await import('../lib/adminCredentials.js');
 const { __clearFlagCache } = await import('../lib/flags.js');
 
 const INTERVIEW = '9a9a9a9a-1111-4222-8333-444444444444';
+const ONBOARDING = '33333333-4444-4555-8666-777777777777';
 const APPLICANT = '11111111-2222-4333-8444-555555555555';
 
 let log = [];
@@ -64,6 +65,29 @@ const client = {
         rows: [
           {
             interview_id: INTERVIEW,
+            applicant_id: APPLICANT,
+            full_name: 'Test Candidate',
+            email: 'candidate@example.test',
+            role: 'sa_sales',
+          },
+        ],
+      };
+    }
+
+    // Approving: the UPDATE ... RETURNING that carries its own stage gate.
+    if (s.startsWith('UPDATE recruit_onboarding o')) {
+      if (mode.wrongStage) return { rows: [], rowCount: 0 };
+      return { rows: [{ id: ONBOARDING, applicant_id: APPLICANT }], rowCount: 1 };
+    }
+
+    // Asking again: the lookup before the new token is minted.
+    if (s.startsWith('SELECT o.id, o.id_document_key')) {
+      if (mode.wrongStage) return { rows: [] };
+      return {
+        rows: [
+          {
+            id: ONBOARDING,
+            id_document_key: `${ONBOARDING}/id.pdf`,
             applicant_id: APPLICANT,
             full_name: 'Test Candidate',
             email: 'candidate@example.test',
@@ -419,4 +443,128 @@ test('flag on but NOT selected: no link, because there is nothing to collect', a
   const stage = find(out.log, 'INSERT INTO recruit_onboarding');
   assert.equal(stage.params.length, 3);
   assert.equal(stage.params[1], 'not_selected');
+});
+
+// ── Manager review: approve, and ask again ──────────────────────────────────
+
+
+test('approve: records who approved, and only from documents_submitted', async () => {
+  reset();
+  const out = await post(`/onboarding/${ONBOARDING}/approve-docs`);
+  assert.equal(out.status, 200);
+  assert.deepEqual(out.body, { ok: true, stage: 'documents_approved' });
+
+  const update = find(out.log, 'UPDATE recruit_onboarding o');
+  // The stage gate is in the WHERE, so there is no window between checking
+  // and acting -- the same shape as the attendance gate.
+  assert.match(update.sql, /AND o\.stage = 'documents_submitted'/);
+  assert.equal(update.params[1], 7, 'the approving admin');
+
+  const audit = find(out.log, 'INSERT INTO recruit_audit');
+  assert.equal(audit.params[2], 'onboarding_documents_approved');
+  assert.ok(statements(out.log).includes('COMMIT'));
+});
+
+test('resubmit: a reason is required, because the candidate has to be told what', async () => {
+  reset();
+  for (const body of [{}, { reason: '   ' }]) {
+    const out = await post(`/onboarding/${ONBOARDING}/resubmit-docs`, body);
+    assert.equal(out.status, 400);
+    assert.match(out.body.error, /what needs correcting/i);
+    assert.equal(statements(out.log).includes('BEGIN'), false, 'refused before any transaction');
+  }
+});
+
+test('resubmit: the old link dies, because a NEW hash replaces it', async () => {
+  reset();
+  const out = await post(`/onboarding/${ONBOARDING}/resubmit-docs`, {
+    reason: 'The ID photo was too blurry to read.',
+  });
+  assert.equal(out.status, 200);
+  assert.match(out.body.onboardToken, /^[A-Za-z0-9_-]{16,}$/);
+
+  const update = find(out.log, 'UPDATE recruit_onboarding');
+  // Replacing the hash IS what kills the previous link -- the same rule as
+  // reissuing a booking link: if it went somewhere wrong, the wrong link must
+  // stop working.
+  assert.match(update.sql, /doc_token_hash = \$2/);
+  assert.match(update.params[1], /^[0-9a-f]{64}$/, 'a hash, not the token');
+  assert.notEqual(update.params[1], out.body.onboardToken);
+});
+
+test('resubmit: the submission is cleared so the candidate can send it again', async () => {
+  reset();
+  const out = await post(`/onboarding/${ONBOARDING}/resubmit-docs`, { reason: 'Blurry.' });
+  const update = find(out.log, 'UPDATE recruit_onboarding');
+  assert.match(update.sql, /documents_submitted_at = NULL/);
+  assert.match(update.sql, /id_document_key = NULL/);
+  // Back to 'selected': they have a live link and nothing submitted, which is
+  // exactly where they were before.
+  assert.match(update.sql, /stage = 'selected'/);
+});
+
+test('resubmit: the reason reaches the candidate, unlike a not-selected reason', async () => {
+  reset();
+  const out = await post(`/onboarding/${ONBOARDING}/resubmit-docs`, {
+    reason: 'The ID photo was too blurry to read.',
+  });
+  const queued = find(out.log, 'INSERT INTO recruit_outbox');
+  assert.equal(queued.params[0], 'recruit.onboard.resubmit');
+  const vars = JSON.parse(queued.params[5] ?? '{}');
+  // The test for whether a reason belongs in an email is whether the person
+  // can act on it. This one they can.
+  assert.equal(vars.reason, 'The ID photo was too blurry to read.');
+  assert.equal(vars.token, out.body.onboardToken);
+});
+
+test('resubmit: a reason longer than the column is cut, not rejected', async () => {
+  reset();
+  const out = await post(`/onboarding/${ONBOARDING}/resubmit-docs`, { reason: 'x'.repeat(900) });
+  assert.equal(out.status, 200);
+  const update = find(out.log, 'UPDATE recruit_onboarding');
+  assert.equal(update.params[3].length, 500);
+});
+
+test('resubmit: with no encryption key, no new link is sent at all', async () => {
+  reset();
+  const had = process.env.ONBOARD_ENCRYPTION_KEY;
+  delete process.env.ONBOARD_ENCRYPTION_KEY;
+  try {
+    const out = await post(`/onboarding/${ONBOARDING}/resubmit-docs`, { reason: 'Blurry.' });
+    assert.equal(out.status, 503);
+    assert.match(out.body.error, /no encryption key/i);
+    // Sending a link to a form whose details cannot be encrypted would be the
+    // one thing this design exists to prevent.
+    assert.ok(statements(out.log).includes('ROLLBACK'));
+    assert.equal(statements(out.log).includes('INSERT INTO recruit_outbox'), false);
+  } finally {
+    process.env.ONBOARD_ENCRYPTION_KEY = had;
+  }
+});
+
+test('both review endpoints need a session', async () => {
+  for (const path of [`/onboarding/${ONBOARDING}/approve-docs`, `/onboarding/${ONBOARDING}/resubmit-docs`]) {
+    const res = await fetch(`${base}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"reason":"x"}',
+    });
+    assert.equal(res.status, 401);
+  }
+});
+
+test('both review endpoints refuse a record at the wrong stage', async () => {
+  reset();
+  mode.wrongStage = true;
+  const approve = await post(`/onboarding/${ONBOARDING}/approve-docs`);
+  assert.equal(approve.status, 409);
+  assert.match(approve.body.error, /not waiting for approval/i);
+
+  reset();
+  mode.wrongStage = true;
+  const again = await post(`/onboarding/${ONBOARDING}/resubmit-docs`, { reason: 'Blurry.' });
+  assert.equal(again.status, 409);
+  assert.match(again.body.error, /not at a stage/i);
+  // Nothing was emailed about a record that was not changed.
+  assert.equal(statements(again.log).includes('INSERT INTO recruit_outbox'), false);
 });

@@ -1117,7 +1117,80 @@ registerTemplate({
   },
 });
 
+
+registerTemplate({
+  key: 'recruit.onboard.resubmit',
+  title: 'Please send your documents again',
+  audience: 'candidate',
+  when: 'When a manager asks a candidate to resubmit their ID or bank details.',
+  description:
+    "Says what needs correcting, in the manager's own words, and carries a fresh link. The previous link has stopped working.",
+  mergeFields: ['firstName', 'token', 'reason'],
+  sample: {
+    firstName: 'Thandi',
+    token: 'sample-onboarding-token',
+    reason: 'The photo of your ID was too blurry to read the number.',
+    onboardExpiryDays: 7,
+  },
+  load,
+  /*
+   * The reason IS sent here, unlike the not-selected email.
+   *
+   * The test for whether a reason belongs in an email is whether the person
+   * can do anything about it. "We preferred another candidate" fails that;
+   * "the photo was too blurry to read" is the entire point of the message. A
+   * candidate asked to redo something without being told what will send the
+   * same thing back.
+   */
+  render: (data) => {
+    const link = onboardUrl(data.token);
+    const days = data.onboardExpiryDays ?? 7;
+    const reason = String(data.reason ?? '').trim();
+
+    const OPENING =
+      'Thank you for sending your details. Before we can continue, we need one thing corrected.';
+    const WHAT = reason || 'Please check the details you sent and submit them again.';
+    const ASK = 'Please use the link below to send them again.';
+    const DEADLINE = `This link is new and valid for ${days} days. Any earlier link we sent you no longer works.`;
+    const CLOSING = 'Sorry for the extra step, and thank you for your patience.';
+
+    return {
+      subject: 'Please resend your onboarding documents',
+      text: [
+        `Dear ${data.firstName},`,
+        '',
+        OPENING,
+        '',
+        `What needs correcting: ${WHAT}`,
+        '',
+        ASK,
+        '',
+        `▶ Send my details again: ${link}`,
+        '',
+        DEADLINE,
+        '',
+        CLOSING,
+        '',
+        SIGN_OFF,
+      ].join('\n'),
+      html: shell({
+        heading: 'One thing to correct',
+        preview: `We need one correction before we can continue, ${data.firstName}.`,
+        body: [
+          greeting(data.firstName),
+          p(esc(OPENING)),
+          callout(`<strong>What needs correcting:</strong> ${esc(WHAT)}`),
+          p(esc(ASK)),
+          button(link, 'Send my details again'),
+          p(esc(DEADLINE)),
+          p(esc(CLOSING)),
+        ].join('\n'),
+      }),
+    };
+  },
+});
+
 /** Imported for its side effects; exported so a caller can assert it loaded. */
 // Every registerTemplate() in this file. It had fallen behind (it read 11 while
 // 17 were registered); templates.test.js now pins it to the registry.
-export const TEMPLATE_COUNT = 24;
+export const TEMPLATE_COUNT = 25;

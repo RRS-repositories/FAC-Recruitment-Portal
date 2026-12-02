@@ -389,3 +389,25 @@ export function notifyInterviewDecision(
     dedupeKey: dedupeKey('interview-decision', interviewId, selected ? 'selected' : 'not_selected'),
   });
 }
+
+/**
+ * A manager asked for the documents again (recruit.onboard.resubmit).
+ *
+ * Carries the manager's own words about what needs correcting: a candidate
+ * asked to redo something must be told what, or they will send the same thing
+ * back. The reason reaches the candidate here, unlike the not-selected one —
+ * this is a reason they can act on, which is the whole test for whether a
+ * reason belongs in an email.
+ *
+ * Keyed on the request time, not just the record, because a second request is
+ * a genuinely new ask rather than a duplicate of the first.
+ */
+export const notifyOnboardResubmit = (client, { applicant, onboardingId, token, reason, expiryDays }) =>
+  enqueue(client, {
+    template: 'recruit.onboard.resubmit',
+    toEmail: applicant.email,
+    toName: applicant.full_name,
+    applicantId: applicant.id,
+    vars: { token, reason, onboardExpiryDays: expiryDays },
+    dedupeKey: dedupeKey('onboard-resubmit', onboardingId, new Date().toISOString().slice(0, 16)),
+  });

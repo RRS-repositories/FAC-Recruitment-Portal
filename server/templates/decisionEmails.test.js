@@ -26,7 +26,7 @@ test('both templates are registered, and the total is 24', () => {
   // The one place the absolute total is pinned, so adding a template has to be
   // deliberate. salesTemplates.test.js separately pins TEMPLATE_COUNT to the
   // size of the registry, which catches the count drifting from reality.
-  assert.equal(TEMPLATE_COUNT, 24);
+  assert.equal(TEMPLATE_COUNT, 25);
 });
 
 test('the subjects are the ones the design asked for', () => {

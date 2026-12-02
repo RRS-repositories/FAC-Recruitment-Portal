@@ -22,11 +22,13 @@ import {
   notifyDecision,
   notifyInterviewDecision,
   notifyMeetingLink,
+  notifyOnboardResubmit,
   notifyNoShow,
 } from '../lib/notify.js';
 import { isDeclineReason, NO_REASON } from '../../shared/declineReasons.js';
 import { collectsDocuments } from '../lib/onboarding/roles.js';
-import { tokenDaysFor } from '../lib/onboarding/record.js';
+import { bankForManager, detailColumns, tokenDaysFor } from '../lib/onboarding/record.js';
+import { deleteIdDocument, idDocumentExists, resolveIdDocument } from '../lib/onboarding/documents.js';
 import { onboardKeyReady } from '../lib/onboardCrypto.js';
 import {
   isNotSelectedReason,
@@ -768,6 +770,254 @@ export function createAdminRouter() {
     } catch (error) {
       console.error('[fac-recruit] onboarding list failed:', error.message);
       return res.status(503).json({ ok: false, error: 'Could not load the onboarding pipeline.' });
+    }
+  });
+
+
+  /**
+   * One candidate's onboarding record, in full.
+   *
+   * The only place the bank details are decrypted, and the only request that
+   * returns them. Decided 2 Dec: the manager portal shows them in full,
+   * unmasked — a manager setting up a salary payment needs the whole number,
+   * and half of one invites a transcription error. What protects the data is
+   * that this is one record at a time: the pipeline list does not carry the
+   * columns at all.
+   */
+  router.get('/onboarding/:id', async (req, res) => {
+    try {
+      const { rows } = await pool.query(
+        `SELECT ${detailColumns()},
+                i.id AS interview_id, i.starts_at AS interview_at,
+                a.id AS applicant_id, a.full_name, a.email, a.role
+           FROM recruit_onboarding o
+           JOIN recruit_interviews i ON i.id = o.interview_id
+           JOIN recruit_applicants a ON a.id = i.applicant_id
+          WHERE o.id = $1`,
+        [req.params.id],
+      );
+      const row = rows[0];
+      if (!row) return res.status(404).json({ ok: false, error: 'No such onboarding record.' });
+
+      console.log(`[fac-recruit] ${req.admin.email} opened onboarding ${req.params.id}`);
+
+      return res.json({
+        ok: true,
+        record: {
+          id: row.id,
+          stage: row.stage,
+          fullName: row.full_name,
+          email: row.email,
+          role: row.role,
+          interviewAt: row.interview_at,
+          decidedAt: row.decided_at,
+          documentsSubmittedAt: row.documents_submitted_at,
+          documentsApprovedAt: row.documents_approved_at,
+          resubmitRequestedAt: row.resubmit_requested_at,
+          resubmitReason: row.resubmit_reason,
+          docLinkExpiresAt: row.doc_token_expires_at,
+          idDocument: row.id_document_key
+            ? { mime: row.id_document_mime, bytes: row.id_document_size_bytes }
+            : null,
+          // Labelled and ordered by the role, so the panel renders "Branch
+          // code" for Sales and would render "IFSC code" for an Indian role
+          // without the panel knowing either exists.
+          bank: bankForManager(row.role, row),
+        },
+      });
+    } catch (error) {
+      console.error('[fac-recruit] onboarding detail failed:', error.message);
+      return res.status(503).json({ ok: false, error: 'Could not load that record.' });
+    }
+  });
+
+  /** The ID document itself. */
+  router.get('/onboarding/:id/document', async (req, res) => {
+    try {
+      const { rows } = await pool.query(
+        'SELECT id_document_key, id_document_mime FROM recruit_onboarding WHERE id = $1',
+        [req.params.id],
+      );
+      const row = rows[0];
+      if (!row?.id_document_key) return res.status(404).json({ ok: false, error: 'No document on file.' });
+      if (!(await idDocumentExists(row.id_document_key))) {
+        return res.status(404).json({ ok: false, error: 'That file is missing from storage.' });
+      }
+
+      // Every download of somebody's passport is worth a line in the log.
+      console.log(`[fac-recruit] ${req.admin.email} downloaded ID document for onboarding ${req.params.id}`);
+
+      // `attachment` so a PDF cannot render in-page and run anything, and
+      // octet-stream for the same reason — the manager's browser is not asked
+      // to interpret a candidate's file.
+      res.set('Content-Disposition', 'attachment; filename="id-document"');
+      res.set('Content-Type', 'application/octet-stream');
+      // Somebody's identity document must not sit in a proxy cache.
+      res.set('Cache-Control', 'no-store, max-age=0');
+      createReadStream(resolveIdDocument(row.id_document_key)).pipe(res);
+      return undefined;
+    } catch (error) {
+      console.error('[fac-recruit] document download failed:', error.message);
+      return res.status(503).json({ ok: false, error: 'Could not fetch that document.' });
+    }
+  });
+
+  /** The documents are good: unlock whatever comes next. */
+  router.post('/onboarding/:id/approve-docs', async (req, res) => {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const { rows } = await client.query(
+        `UPDATE recruit_onboarding o
+            SET stage = 'documents_approved',
+                stage_changed_at = now(),
+                documents_approved_at = now(),
+                documents_approved_by = $2,
+                updated_at = now()
+           FROM recruit_interviews i, recruit_applicants a
+          WHERE o.id = $1 AND i.id = o.interview_id AND a.id = i.applicant_id
+            AND o.stage = 'documents_submitted'
+         RETURNING o.id, a.id AS applicant_id`,
+        [req.params.id, req.admin.id ?? null],
+      );
+
+      if (!rows[0]) {
+        await client.query('ROLLBACK');
+        // Not at documents_submitted: either nothing has arrived, or somebody
+        // has already decided. Both mean "your view is stale".
+        return res.status(409).json({
+          ok: false,
+          error: 'Those documents are not waiting for approval, or have already been approved.',
+        });
+      }
+
+      await client.query(
+        `INSERT INTO recruit_audit (applicant_id, actor_email, action, payload)
+         VALUES ($1, $2, $3, $4)`,
+        [
+          rows[0].applicant_id,
+          req.admin.email,
+          'onboarding_documents_approved',
+          JSON.stringify({ onboardingId: req.params.id, approvedBy: req.admin.email }),
+        ],
+      );
+
+      await client.query('COMMIT');
+      return res.json({ ok: true, stage: 'documents_approved' });
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[fac-recruit] approve documents failed:', error.message);
+      return res.status(503).json({ ok: false, error: 'Could not approve those documents.' });
+    } finally {
+      client.release();
+    }
+  });
+
+  /**
+   * Ask for them again, with a reason the candidate reads.
+   *
+   * A NEW token is minted, which is what kills the old one — decided 2 Dec,
+   * the same rule as reissuing a booking link: if the reason for asking again
+   * is that the first went somewhere wrong, the wrong link must stop working.
+   *
+   * The existing document is deleted. A manager asking for a resubmission has
+   * judged the file unusable, and keeping an unreadable passport scan serves
+   * nobody — it would also leave two files on disk when the replacement has a
+   * different extension.
+   */
+  router.post('/onboarding/:id/resubmit-docs', async (req, res) => {
+    const reason = String(req.body?.reason ?? '').trim().slice(0, 500);
+    if (!reason) {
+      // The candidate is about to be asked to do this again. Not saying why
+      // would be the one version of this that is worse than silence.
+      return res.status(400).json({ ok: false, error: 'Please say what needs correcting.' });
+    }
+
+    const client = await pool.connect();
+    let oldKey = null;
+    try {
+      await client.query('BEGIN');
+
+      const { rows: found } = await client.query(
+        `SELECT o.id, o.id_document_key, a.id AS applicant_id, a.full_name, a.email, a.role
+           FROM recruit_onboarding o
+           JOIN recruit_interviews i ON i.id = o.interview_id
+           JOIN recruit_applicants a ON a.id = i.applicant_id
+          WHERE o.id = $1
+            AND o.stage IN ('documents_submitted', 'selected')`,
+        [req.params.id],
+      );
+      const row = found[0];
+      if (!row) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          ok: false,
+          error: 'That candidate is not at a stage where documents can be requested again.',
+        });
+      }
+      oldKey = row.id_document_key;
+
+      if (!onboardKeyReady()) {
+        await client.query('ROLLBACK');
+        // The new link would lead to a form whose details cannot be
+        // encrypted, so it is not sent at all.
+        return res.status(503).json({
+          ok: false,
+          error: 'Document collection is not configured (no encryption key), so a new link cannot be sent.',
+        });
+      }
+
+      const minted = generateBookingToken();
+      await client.query(
+        `UPDATE recruit_onboarding
+            SET stage = 'selected',
+                stage_changed_at = now(),
+                doc_token_hash = $2,
+                doc_token_expires_at = $3,
+                documents_submitted_at = NULL,
+                id_document_key = NULL,
+                id_document_mime = NULL,
+                id_document_size_bytes = NULL,
+                resubmit_reason = $4,
+                resubmit_requested_at = now(),
+                updated_at = now()
+          WHERE id = $1`,
+        [row.id, minted.hash, tokenExpiry(tokenDaysFor(row.role)), reason],
+      );
+
+      await client.query(
+        `INSERT INTO recruit_audit (applicant_id, actor_email, action, payload)
+         VALUES ($1, $2, $3, $4)`,
+        [
+          row.applicant_id,
+          req.admin.email,
+          'onboarding_resubmit_requested',
+          JSON.stringify({ onboardingId: row.id, reason, requestedBy: req.admin.email }),
+        ],
+      );
+
+      await notifyOnboardResubmit(client, {
+        applicant: { id: row.applicant_id, full_name: row.full_name, email: row.email, role: row.role },
+        onboardingId: row.id,
+        token: minted.token,
+        reason,
+        expiryDays: tokenDaysFor(row.role),
+      });
+
+      await client.query('COMMIT');
+
+      // The old file goes only once the row no longer points at it, so a
+      // rollback cannot leave a row referencing a deleted document.
+      if (oldKey) await deleteIdDocument(oldKey).catch(() => {});
+
+      return res.json({ ok: true, stage: 'selected', onboardToken: minted.token });
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[fac-recruit] resubmit request failed:', error.message);
+      return res.status(503).json({ ok: false, error: 'Could not request those documents again.' });
+    } finally {
+      client.release();
     }
   });
 
