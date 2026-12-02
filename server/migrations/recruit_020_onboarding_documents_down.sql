@@ -14,6 +14,9 @@ DROP INDEX IF EXISTS idx_recruit_onboarding_doc_expiry;
 DROP INDEX IF EXISTS idx_recruit_onboarding_doc_token;
 
 ALTER TABLE recruit_onboarding
+  DROP COLUMN IF EXISTS reminder_sent_at;
+
+ALTER TABLE recruit_onboarding
   DROP COLUMN IF EXISTS resubmit_requested_at;
 
 ALTER TABLE recruit_onboarding

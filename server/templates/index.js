@@ -1190,7 +1190,81 @@ registerTemplate({
   },
 });
 
+
+registerTemplate({
+  key: 'recruit.onboard.reminder',
+  title: 'Your documents are still needed',
+  audience: 'candidate',
+  when: 'A few days before a document link expires, if nothing has been submitted.',
+  description:
+    'A friendly nudge that points at the link already sent, and offers a new one on reply. Deliberately carries no link of its own.',
+  mergeFields: ['firstName', 'daysLeft'],
+  sample: { firstName: 'Thandi', daysLeft: 3 },
+  load,
+  /*
+   * No link in this email, on purpose.
+   *
+   * The document token is stored only as a hash — the same protection booking
+   * links have — so the link we sent cannot be rebuilt here. Three ways round
+   * that were weighed on 2 Dec:
+   *
+   *   · mint a fresh link, which kills the one in the Selected email, so a
+   *     candidate returning to that email days later finds it dead;
+   *   · keep an encrypted copy of the token, which makes live links
+   *     recoverable from the database;
+   *   · point at the email they already have, and offer a new one on reply.
+   *
+   * The third was chosen, because of how each FAILS. The first confuses
+   * somebody we have just hired, with a dead link we sent them. The second
+   * turns a database leak into live access to people's ID-upload forms. The
+   * third makes somebody reply to an email — which puts a stuck candidate in
+   * touch with a person, where they wanted to be anyway.
+   *
+   * The reminder is a convenience, not the safety net. The safety net is a
+   * manager looking at the Onboarding pipeline, which shows exactly who has
+   * not submitted.
+   */
+  render: (data) => {
+    const days = Number(data.daysLeft ?? 3);
+    const when = days <= 1 ? 'tomorrow' : `in ${days} days`;
+
+    const OPENING =
+      'Just a reminder that we still need a couple of things from you before we can send your contract.';
+    const WHAT = 'Proof of identity, and your bank details for your salary.';
+    const WHERE =
+      'Please use the secure link in our earlier email, the one headed "Great news from Beacon Legal Group".';
+    const DEADLINE = `That link runs out ${when}.`;
+    const OFFER =
+      'If you cannot find that email, or the link has already run out, just reply to this one and we will send you a new link.';
+    const CLOSING = 'If you have already sent these, thank you — you can ignore this.';
+
+    return {
+      subject: 'Your documents are still needed',
+      ...bodyBoth({
+        heading: 'Your documents are still needed',
+        preview: `A couple of things still to send, ${data.firstName}.`,
+        signOff: SIGN_OFF,
+        lines: [
+          `Dear ${data.firstName},`,
+          '',
+          OPENING,
+          '',
+          WHAT,
+          '',
+          WHERE,
+          '',
+          DEADLINE,
+          '',
+          OFFER,
+          '',
+          CLOSING,
+        ],
+      }),
+    };
+  },
+});
+
 /** Imported for its side effects; exported so a caller can assert it loaded. */
 // Every registerTemplate() in this file. It had fallen behind (it read 11 while
 // 17 were registered); templates.test.js now pins it to the registry.
-export const TEMPLATE_COUNT = 25;
+export const TEMPLATE_COUNT = 26;

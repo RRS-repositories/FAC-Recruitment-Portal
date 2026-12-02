@@ -79,6 +79,12 @@ ALTER TABLE recruit_onboarding
 ALTER TABLE recruit_onboarding
   ADD COLUMN IF NOT EXISTS resubmit_requested_at timestamptz;
 
+-- Set when the expiry nudge goes out, so it goes once. In the same
+-- transaction as the queued email, so a tick overlapping the last cannot
+-- double-send; the outbox dedupe key is a second guard behind it.
+ALTER TABLE recruit_onboarding
+  ADD COLUMN IF NOT EXISTS reminder_sent_at timestamptz;
+
 -- ── The one index that matters ──────────────────────────────────────────────
 --
 -- Every candidate hitting /onboard/:token looks a row up by the hash of their
