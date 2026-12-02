@@ -12,6 +12,7 @@ import {
   adminSaveAvailability,
   adminSaveInterviewer,
   adminSetFlag,
+  adminSetOnboardingRetention,
   adminSetRetention,
   adminSettings,
   adminSignOut,
@@ -128,6 +129,9 @@ export function SettingsPage() {
 
   const [blackout, setBlackout] = useState({ from: '', to: '', reason: '' });
   const [months, setMonths] = useState('');
+  // Separate from `months`: a different period over different data, in days
+  // rather than months. One must never be saved as a side effect of the other.
+  const [docDays, setDocDays] = useState('');
   const [interviewerEmail, setInterviewerEmail] = useState('');
   const [clashes, setClashes] = useState(null);
 
@@ -152,6 +156,7 @@ export function SettingsPage() {
         blocks: result.interviewer.blocks ?? [],
       });
       setMonths(String(result.retention?.months ?? 0));
+      setDocDays(String(result.onboardingRetention?.days ?? 0));
       setInterviewerEmail(result.interviewer.email ?? '');
     } catch (failure) {
       if (failure.status === 401) signOut();
@@ -267,6 +272,24 @@ export function SettingsPage() {
         result.months === 0
           ? 'CV deletion is switched off. Nothing will be deleted.'
           : `CVs of declined applicants will be deleted after ${result.months} months.`,
+      );
+      await load();
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const saveDocRetention = async () => {
+    setBusy('doc-retention');
+    setError('');
+    try {
+      const result = await adminSetOnboardingRetention(Number(docDays));
+      announce(
+        result.days === 0
+          ? 'Document deletion is switched off. ID and bank details will be kept indefinitely.'
+          : `ID and bank details of not-selected candidates will be deleted after ${result.days} days.`,
       );
       await load();
     } catch (failure) {
@@ -752,9 +775,107 @@ export function SettingsPage() {
                   )}
 
                   <p className="mt-3 text-[0.78rem] leading-relaxed text-muted">
-                    This covers declined applicants only. Nobody has set a policy for applications
-                    still awaiting a decision, or for accepted candidates — worth deciding.
+                    This covers declined applicants only — CVs. Documents collected after an
+                    interview have their own policy below. Nobody has set one for applications
+                    still awaiting a decision.
                   </p>
+                </Card>
+
+                {/* ── Onboarding documents ─────────────────────────────────
+                    Its own card, not a second field in the one above: these
+                    are ID documents and bank account numbers, a different
+                    period over different data, and the consequence of getting
+                    it wrong is larger. */}
+                <Card>
+                  <h2 className="text-[1.1rem] font-bold text-ink">
+                    Keeping ID and bank details
+                  </h2>
+                  <p className="mt-1 text-[0.86rem] leading-relaxed text-muted">
+                    The most sensitive data the portal holds. Once a candidate has been marked
+                    not selected and passes this age, their ID document and bank details are
+                    deleted automatically.
+                  </p>
+                  <p className="mt-2 text-[0.84rem] leading-relaxed text-muted">
+                    The record itself survives — the decision, who made it and the audit trail
+                    stay. Only the document and the account details go, and each deletion is
+                    written to the audit trail before the file is removed.
+                  </p>
+
+                  <div className="mt-5 flex flex-wrap items-end gap-3">
+                    <Field
+                      label="Delete after"
+                      hint="Days. 0 switches deletion off."
+                      required
+                      className="w-40"
+                    >
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          type="number"
+                          min="0"
+                          max="3650"
+                          value={docDays}
+                          onChange={(e) => setDocDays(e.target.value)}
+                        />
+                      )}
+                    </Field>
+                    <Button
+                      variant="secondary"
+                      onClick={saveDocRetention}
+                      disabled={busy === 'doc-retention'}
+                    >
+                      {busy === 'doc-retention' ? 'Saving…' : 'Save'}
+                    </Button>
+                  </div>
+
+                  {Number(data.onboardingRetention?.days) === 0 ? (
+                    <p className="mt-4 rounded-panel border border-amber-300 bg-amber-50 p-3.5 text-[0.85rem] leading-relaxed text-amber-900">
+                      <b className="font-semibold">Deletion is switched off.</b> Identity
+                      documents and bank account numbers are being kept indefinitely. 30 days was
+                      the agreed period — this is at zero, which keeps everything.
+                    </p>
+                  ) : data.onboardingRetention?.dueCount > 0 ? (
+                    <p className="mt-4 text-[0.85rem] text-muted">
+                      <b className="font-semibold text-ink">
+                        {data.onboardingRetention.dueCount}
+                      </b>{' '}
+                      candidate
+                      {data.onboardingRetention.dueCount === 1 ? '’s documents are' : 's’ documents are'}{' '}
+                      past that age and will be deleted at the next daily sweep.
+                    </p>
+                  ) : (
+                    <p className="mt-4 text-[0.85rem] text-muted">
+                      Nothing is currently due for deletion.
+                    </p>
+                  )}
+
+                  {/* The gap in the policy, as a number.
+                      This is the important one on this card: documents sitting
+                      at a stage no rule will ever sweep. A policy with a silent
+                      gap is how a passport scan is still on a disk three years
+                      later, so it is a figure somebody can be asked about. */}
+                  {data.onboardingRetention?.uncoveredCount > 0 ? (
+                    <p className="mt-3 rounded-panel border border-amber-300 bg-amber-50 p-3.5 text-[0.85rem] leading-relaxed text-amber-900">
+                      <b className="font-semibold">
+                        {data.onboardingRetention.uncoveredCount} set
+                        {data.onboardingRetention.uncoveredCount === 1 ? '' : 's'} of documents
+                        no rule will delete.
+                      </b>{' '}
+                      This policy covers not-selected candidates only. These are at other stages
+                      {Object.keys(data.onboardingRetention.uncoveredByStage ?? {}).length ? (
+                        <>
+                          {' '}(
+                          {Object.entries(data.onboardingRetention.uncoveredByStage)
+                            .map(([stage, n]) => `${stage.replace(/_/g, ' ')}: ${n}`)
+                            .join(', ')}
+                          )
+                        </>
+                      ) : null}{' '}
+                      and will be kept until someone decides what should happen to them. Hired
+                      candidates were put out of scope deliberately; the rest are waiting on the
+                      contract stage.
+                    </p>
+                  ) : null}
                 </Card>
 
                 {/* ── Flags ───────────────────────────────────────────────── */}

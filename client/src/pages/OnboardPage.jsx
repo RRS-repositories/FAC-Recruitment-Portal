@@ -8,6 +8,7 @@ import { Field, TextInput } from '@/components/ui/Field';
 import { Turnstile, captchaConfigured } from '@/components/ui/Turnstile';
 import { fetchOnboarding, submitOnboarding } from '@/lib/api';
 import { readIntoMemory } from '@/features/role-page/readIntoMemory';
+import { noResponse, sendWithRetry } from '@/lib/submitRetry';
 import usePageMeta from '@/hooks/usePageMeta';
 import { cn } from '@/lib/cn';
 
@@ -97,6 +98,16 @@ function Notice({ icon, tone = 'neutral', title, children }) {
     </AppShell>
   );
 }
+
+/**
+ * Shown when every attempt to send got no response at all.
+ *
+ * Deliberately not submitRetry's own NOT_SENT_MESSAGE, which tells the
+ * candidate to choose their CV again — the wrong file and the wrong button on
+ * this page. Same situation, different instruction.
+ */
+const NOT_SENT =
+  'That didn’t send — your connection may have dropped, or your phone can no longer open the file you chose. Nothing has been lost: choose your ID document again, then press Send.';
 
 const MB = (bytes) => Math.round((bytes / (1024 * 1024)) * 10) / 10;
 
@@ -224,18 +235,44 @@ export function OnboardPage() {
     setSubmitError('');
     setInvalid([]);
     try {
-      await submitOnboarding({ token, fields: values, idDocument: file, captchaToken });
+      /*
+       * Retried only when there was no response at all (status 0).
+       *
+       * A phone on a weak connection loses the upload part-way and the
+       * browser reports nothing, which is the one failure where trying again
+       * is right. A resend cannot double-submit: the server's UPDATE requires
+       * the submission to be unmade, so an attempt that silently succeeded
+       * answers the retry as a used link, handled below.
+       *
+       * Any actual answer from the server -- a rejected field, a bad file, a
+       * missing key -- is shown as it is and never retried.
+       */
+      await sendWithRetry(
+        () => submitOnboarding({ token, fields: values, idDocument: file, captchaToken }),
+        { canRetry: true },
+      );
       // Cleared the moment it is accepted. Nothing is kept for a retry that
       // can no longer happen — the link is single use.
       setValues({});
       setFile(null);
       setDone(true);
     } catch (failure) {
-      if (failure.payload?.error === 'already_submitted') {
-        setDeadLink('already_submitted');
+      /*
+       * Both of these mean the form on screen can no longer be submitted, so
+       * they go to the full-page notice rather than an error above the
+       * button. `expired` matters more than it looks: without this branch the
+       * candidate would be shown the bare word "expired" as an error message,
+       * because that is the code the server sends as its whole body.
+       */
+      const code = failure.payload?.error;
+      if (code === 'already_submitted' || code === 'expired') {
+        setDeadLink(code);
         return;
       }
-      setSubmitError(failure.message);
+
+      // Every attempt got no response. Said specifically, because the fix is
+      // theirs to make and "something went wrong" does not tell them what.
+      setSubmitError(noResponse(failure) ? NOT_SENT : failure.message);
       // The server names the fields it could not accept; marking them is the
       // difference between "complete every field" and knowing which one.
       setInvalid(failure.payload?.fields ?? []);

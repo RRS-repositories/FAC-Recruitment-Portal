@@ -57,6 +57,10 @@ export const DETAIL_COLUMNS = Object.freeze([
   'o.id_document_mime',
   'o.id_document_size_bytes',
   'o.resubmit_reason',
+  // Set once retention has destroyed the documents. Carried here so the
+  // review panel can say they were deleted under the policy, rather than
+  // render the same blank it would show for a candidate who never submitted.
+  'o.documents_deleted_at',
 ]);
 
 export const listColumns = () => LIST_COLUMNS.join(', ');

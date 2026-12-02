@@ -259,10 +259,29 @@ export function OnboardingDetail({ id, onClose, onChanged }) {
             </div>
           ) : null}
 
+          {/* Destroyed under the retention policy.
+              Said once, at the top of both sections it affects, because
+              otherwise a manager reads two empty panels and concludes the
+              candidate never sent anything — about data we did receive and
+              then deliberately deleted. */}
+          {record.documentsDeletedAt ? (
+            <div className="mt-4 rounded-panel border-l-4 border-slate-400 bg-slate-50 px-4 py-3">
+              <p className="text-[0.78rem] font-bold uppercase tracking-[0.06em] text-muted">
+                Documents deleted {formatDateTime(record.documentsDeletedAt)}
+              </p>
+              <p className="mt-1 text-[0.86rem] leading-relaxed text-body">
+                Removed under the retention policy. The ID document and bank details were
+                received and have since been destroyed; the decision and the audit trail remain.
+              </p>
+            </div>
+          ) : null}
+
           {/* ── The ID document ── */}
           <section className="mt-5">
             <h3 className="text-[0.95rem] font-bold text-ink">Proof of identity</h3>
-            {record.idDocument ? (
+            {record.documentsDeletedAt ? (
+              <p className="mt-2 text-[0.88rem] text-muted">Deleted under the retention policy.</p>
+            ) : record.idDocument ? (
               <div className="mt-2 flex flex-wrap items-center gap-3 rounded-panel bg-lav px-4 py-3">
                 <Icon name="file" size={18} aria-hidden="true" />
                 <span className="text-[0.88rem] font-semibold text-ink">
@@ -296,7 +315,9 @@ export function OnboardingDetail({ id, onClose, onChanged }) {
           {/* ── Bank details ── */}
           <section className="mt-5">
             <h3 className="text-[0.95rem] font-bold text-ink">Where the salary goes</h3>
-            {record.bank?.length ? (
+            {record.documentsDeletedAt ? (
+              <p className="mt-2 text-[0.88rem] text-muted">Deleted under the retention policy.</p>
+            ) : record.bank?.length ? (
               <div className="mt-1">
                 {record.bank.map((field) => (
                   <BankField key={field.name} field={field} />

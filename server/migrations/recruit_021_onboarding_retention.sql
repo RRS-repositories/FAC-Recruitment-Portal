@@ -1,0 +1,35 @@
+-- recruit_021 — the mark that says a candidate's documents have been deleted.
+--
+-- One column. Everything the retention sweep needs beyond this already
+-- exists: `stage` says what happened to the candidate and `stage_changed_at`
+-- says when, which together are the clock the policy is measured from.
+--
+-- ── Why a marker column and not just nulled fields ─────────────────────────
+--
+-- The sweep nulls `bank_details`, `bank_holder_name`, `bank_name` and
+-- `id_document_key`. Without a marker, a swept record is indistinguishable
+-- from one where the candidate never submitted anything -- and a manager
+-- opening it would be shown "Not given" for an account number that was in
+-- fact given and then deliberately destroyed. That is a lie told by omission
+-- about a data-protection action, which is the worst place to tell one.
+--
+-- It is also what stops the sweep reconsidering the same row every night: a
+-- row with nothing left to delete and no mark looks exactly like work to do.
+--
+-- This mirrors `cv_deleted_at` on recruit_applicants, which exists for the
+-- same two reasons.
+--
+-- ── What is deliberately NOT added ─────────────────────────────────────────
+--
+-- No retention period column. The period is a setting in recruit_settings,
+-- like `retention.declined_cv_months`, because it is operator policy rather
+-- than per-record data -- and because a period held per row would have to be
+-- back-filled every time the policy changed.
+--
+-- No index. The sweep runs once a day over a table with one row per
+-- interview, and it filters on `stage` and `stage_changed_at`, which is a
+-- sequential scan of something small. An index to serve one nightly query
+-- would cost every write for no gain.
+
+ALTER TABLE recruit_onboarding
+  ADD COLUMN IF NOT EXISTS documents_deleted_at timestamptz;

@@ -419,6 +419,19 @@ export const adminSetRetention = (months) =>
     headers: withAuth(),
   });
 
+/**
+ * How long a not-selected candidate's ID and bank details are kept.
+ *
+ * Days, not months — the decided period is 30 days, and expressing that in
+ * months would mean rounding a deletion deadline. 0 switches deletion off.
+ */
+export const adminSetOnboardingRetention = (days) =>
+  request('/recruit/admin/settings/onboarding-retention', {
+    method: 'PUT',
+    body: { days },
+    headers: withAuth(),
+  });
+
 /** Turns one feature flag on or off. */
 export const adminSetFlag = (name, enabled) =>
   request(`/recruit/admin/settings/flags/${name}`, {

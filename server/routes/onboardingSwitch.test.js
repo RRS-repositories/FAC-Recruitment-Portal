@@ -197,6 +197,23 @@ test('Settings names the roles that collect documents, from the registry', async
   assert.ok(out.body.onboardingRoles.includes('sa_sales'));
 });
 
+test('Settings reports the document retention policy, and the gap in it', async () => {
+  reset();
+  const out = await call('GET', '/settings');
+  const r = out.body.onboardingRetention;
+
+  assert.ok(r, 'Settings must report the onboarding retention policy');
+  // With no setting stored, deletion is off -- which is the honest default,
+  // and the Settings page says so in amber rather than implying a policy
+  // exists. Silence has to mean "keep", never "guess".
+  assert.equal(r.days, 0);
+  assert.equal(r.dueCount, 0);
+  // The number that matters: documents no rule will ever delete. Pinned so
+  // the gap cannot quietly stop being reported.
+  assert.ok('uncoveredCount' in r);
+  assert.ok('uncoveredByStage' in r);
+});
+
 test('the existing degraded reports are still there beside it', async () => {
   reset();
   const out = await call('GET', '/settings');

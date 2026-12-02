@@ -46,6 +46,11 @@ import { FLAGS, allFlags, isEnabled, setFlag } from '../lib/flags.js';
 import { EMAIL, FIELD_LIMITS } from '../lib/validate.js';
 import { addBlackout, listBlackouts, removeBlackout } from '../lib/blackouts.js';
 import { dueForDeletion, retentionMonths, setRetentionMonths } from '../lib/retention.js';
+import {
+  dueForOnboardingDeletion,
+  setOnboardingRetentionDays,
+  uncoveredRecords,
+} from '../lib/onboarding/retention.js';
 import { buildCalendar } from '../lib/calendar.js';
 import { markNotAttended, previewNotAttended } from '../lib/notAttended.js';
 import { cancelMeetLink } from '../lib/meetLink.js';
@@ -566,6 +571,19 @@ export function createAdminRouter() {
       // something that quietly happens overnight.
       const { months, due } = await dueForDeletion();
 
+      /*
+       * The same, for onboarding documents -- plus the number of documents no
+       * rule covers.
+       *
+       * That second number is the important one. The portal holds government
+       * ID and bank details for stages this sweep deliberately will not touch
+       * (see lib/onboarding/retention.js), and a retention policy with a
+       * silent gap is how a passport scan is still on a disk three years
+       * later. Reported so it is a figure somebody can be asked about.
+       */
+      const onboardingRetention = await dueForOnboardingDeletion();
+      const uncovered = await uncoveredRecords();
+
       return res.json({
         ok: true,
         you: req.admin,
@@ -598,6 +616,14 @@ export function createAdminRouter() {
         // a list typed here, so switching a role on cannot leave this stale.
         onboardingRoles: onboardingRoleKeys(),
         retention: { months, dueCount: due.length },
+        onboardingRetention: {
+          days: onboardingRetention.days,
+          dueCount: onboardingRetention.due.length,
+          // Documents nothing will ever delete, by stage. Zero is the number
+          // worth seeing here; anything else is a question.
+          uncoveredCount: uncovered.total,
+          uncoveredByStage: uncovered.byStage,
+        },
       });
     } catch (error) {
       console.error('[fac-recruit] settings load failed:', error.message);
@@ -826,6 +852,10 @@ export function createAdminRouter() {
           documentsApprovedAt: row.documents_approved_at,
           resubmitRequestedAt: row.resubmit_requested_at,
           resubmitReason: row.resubmit_reason,
+          // So the panel distinguishes "destroyed under the retention policy"
+          // from "never submitted". Those look identical in the columns and
+          // must not look identical on screen.
+          documentsDeletedAt: row.documents_deleted_at ?? null,
           docLinkExpiresAt: row.doc_token_expires_at,
           idDocument: row.id_document_key
             ? { mime: row.id_document_mime, bytes: row.id_document_size_bytes }
@@ -846,10 +876,21 @@ export function createAdminRouter() {
   router.get('/onboarding/:id/document', async (req, res) => {
     try {
       const { rows } = await pool.query(
-        'SELECT id_document_key, id_document_mime FROM recruit_onboarding WHERE id = $1',
+        `SELECT id_document_key, id_document_mime, documents_deleted_at
+           FROM recruit_onboarding WHERE id = $1`,
         [req.params.id],
       );
       const row = rows[0];
+      // 410, not 404, and it says why. "Gone because we promised to destroy
+      // it" and "never arrived" are different facts, and a manager chasing a
+      // missing document deserves the one that is true -- the same
+      // distinction the CV and voice-note downloads already make.
+      if (row?.documents_deleted_at) {
+        return res.status(410).json({
+          ok: false,
+          error: 'That document was deleted under our retention policy.',
+        });
+      }
       if (!row?.id_document_key) return res.status(404).json({ ok: false, error: 'No document on file.' });
       if (!(await idDocumentExists(row.id_document_key))) {
         return res.status(404).json({ ok: false, error: 'That file is missing from storage.' });
@@ -1090,6 +1131,39 @@ export function createAdminRouter() {
       return res.json({ ok: true, months: saved, dueCount: due.length });
     } catch (error) {
       console.error('[fac-recruit] retention update failed:', error.message);
+      return res.status(503).json({ ok: false, error: 'Could not save that.' });
+    }
+  });
+
+  /**
+   * How long a not-selected candidate's documents are kept.
+   *
+   * Its own route rather than part of the CV retention form: they are
+   * different periods over different data, measured in different units, and
+   * one should never be saveable as a side effect of changing the other.
+   *
+   * 0 switches deletion off, and is accepted deliberately — an operator who
+   * has to keep documents for a dispute needs a way to say so that is not
+   * "comment out the sweep". Settings says plainly what 0 means.
+   */
+  router.put('/settings/onboarding-retention', requireRole('administrator'), async (req, res) => {
+    const days = Number(req.body?.days);
+    if (!Number.isFinite(days) || days < 0 || days > 3650) {
+      return res.status(400).json({ ok: false, error: 'That has to be a number of days, 0 to 3650.' });
+    }
+
+    try {
+      const saved = await setOnboardingRetentionDays(days);
+      const { due } = await dueForOnboardingDeletion();
+      // Worth a log line of its own: this is the setting that decides whether
+      // somebody's passport scan is ever deleted.
+      console.log(
+        `[fac-recruit] ${req.admin.email} set onboarding document retention to ` +
+          `${saved} day(s)${saved === 0 ? ' (deletion OFF)' : ''}; ${due.length} due`,
+      );
+      return res.json({ ok: true, days: saved, dueCount: due.length });
+    } catch (error) {
+      console.error('[fac-recruit] onboarding retention update failed:', error.message);
       return res.status(503).json({ ok: false, error: 'Could not save that.' });
     }
   });
