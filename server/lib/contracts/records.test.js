@@ -40,8 +40,24 @@ test('list: filters are parameters, search is escaped, the page is clamped', asy
 
   const unsigned = recorder();
   await listContracts({ filter: 'unsigned', page: 3 }, unsigned);
-  assert.match(unsigned.calls[0].sql, /IN \('sent', 'viewed'\)/);
-  assert.deepEqual(unsigned.calls[0].params, [PAGE_SIZE, PAGE_SIZE * 2]);
+  assert.match(unsigned.calls[0].sql, /\$1::text = 'unsigned' AND CASE .* END IN \('sent', 'viewed'\)/);
+  assert.deepEqual(unsigned.calls[0].params, ['unsigned', null, PAGE_SIZE, PAGE_SIZE * 2]);
+
+  const unknown = recorder();
+  await listContracts({ filter: 'nope' }, unknown);
+  assert.deepEqual(unknown.calls[0].params, [null, null, PAGE_SIZE, 0], 'an unknown filter is ignored');
+});
+
+test('list: the SQL text is the same whatever is asked for', async () => {
+  // Nothing about the request may change the statement itself: the CRM's SQL
+  // gate refuses SQL assembled at run time, and this is why it need not.
+  const texts = new Set();
+  for (const opts of [{}, { filter: 'unsigned' }, { filter: 'signed', q: 'x' }, { q: "'; DROP TABLE x; --", page: 9 }]) {
+    const db = recorder();
+    await listContracts(opts, db);
+    texts.add(db.calls[0].sql);
+  }
+  assert.equal(texts.size, 1);
 });
 
 test('list: counts add up, with zeros for statuses nobody is in', async () => {
