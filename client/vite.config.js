@@ -25,7 +25,20 @@ export default defineConfig({
   build: {
     target: 'es2020',
     rollupOptions: {
-      output: { manualChunks: { 'react-vendor': ['react', 'react-dom', 'react-router-dom'] } },
+      output: {
+        manualChunks: { 'react-vendor': ['react', 'react-dom', 'react-router-dom'] },
+        // An asset that is a JavaScript module keeps a .js name. The contract
+        // PDF viewer loads pdf.js's worker by URL (`pdf.worker.min.mjs?url`)
+        // as a module worker, and browsers refuse to run a module unless it is
+        // served as JavaScript. Production nginx maps .js to JavaScript but
+        // not .mjs, which it serves as application/octet-stream, so with its
+        // own name the worker was refused and no contract PDF displayed. Same
+        // bytes, different name: nothing depends on the server's MIME table.
+        assetFileNames: (asset) =>
+          /\.mjs$/i.test(asset.names?.[0] ?? asset.name ?? '')
+            ? 'assets/[name]-[hash].js'
+            : 'assets/[name]-[hash][extname]',
+      },
     },
   },
 });
