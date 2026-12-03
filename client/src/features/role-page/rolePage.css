@@ -516,6 +516,81 @@
   border-color: #ddd6fe;
   color: var(--plum);
 }
+/* The consequence of not having the kit. Red rather than amber: it is a
+   termination clause, not a tip. */
+.fac-role .warn.danger {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #991b1b;
+  font-weight: 600;
+}
+
+/* ── The role's requirement checkboxes, on the CV step ───────────────────── */
+.fac-role .reqs {
+  margin-top: 22px;
+  padding: 0;
+  border: 0;
+}
+.fac-role .reqs legend {
+  padding: 0;
+  margin-bottom: 10px;
+}
+.fac-role .reqs legend b {
+  display: block;
+  font-size: 15px;
+  color: var(--ink);
+}
+.fac-role .reqs legend span {
+  display: block;
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.fac-role .req {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 12px 14px;
+  margin-top: 8px;
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink2);
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+.fac-role .req:hover {
+  border-color: var(--violet2);
+}
+.fac-role .req.is-on {
+  border-color: var(--violet);
+  background: #f8f5ff;
+}
+.fac-role .req input {
+  /* Nudged down onto the first line of a label that wraps to two. */
+  margin-top: 2px;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  accent-color: var(--violet);
+  cursor: pointer;
+}
+.fac-role .req:focus-within {
+  outline: 2px solid var(--violet2);
+  outline-offset: 2px;
+}
+.fac-role .reqs:disabled .req {
+  opacity: 0.6;
+  cursor: default;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fac-role .req {
+    transition: none;
+  }
+}
 .fac-role .err {
   color: var(--red);
   font-size: 13px;

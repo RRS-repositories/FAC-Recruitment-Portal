@@ -250,6 +250,14 @@ export function RoleApplication({ config, extraSteps = {}, onHome, onExit }) {
           value={cv}
           onChange={setCv}
           limits={limits}
+          // The role's requirement checkboxes, if it declares any. They live in
+          // `extras` beside the voice note, so `appendExtras` owns sending them
+          // and this container stays ignorant of what any one role asks.
+          requirementOptions={role.detailOptions?.[config.requirements?.optionsKey] ?? []}
+          requirementValue={extras[config.requirements?.field] ?? []}
+          onRequirementChange={(value) =>
+            setExtras((x) => ({ ...x, [config.requirements.field]: value }))
+          }
           submitting={submitting}
           submitError={submitError}
           captchaToken={captchaToken}

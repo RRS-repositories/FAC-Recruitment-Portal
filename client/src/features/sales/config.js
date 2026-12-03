@@ -83,8 +83,34 @@ export const SALES = {
   /** Server field names owned by the role-only steps, for sending a refusal back there. */
   extraStepErrors: { voice: ['voice', 'voiceDuration', 'voiceSource'] },
 
+  /**
+   * The kit this role needs, ticked on the CV step.
+   *
+   * `optionsKey` names the list in the payload's `detailOptions`, so the boxes
+   * are the server's own list and the two cannot drift. `field` is the
+   * multipart field name, sent once per ticked box.
+   *
+   * Nothing here is required: a candidate can submit with none ticked, and the
+   * note says what happens if the kit is still missing at training. Only a role
+   * that declares `requirements` gets the block at all, so the other three
+   * forms are untouched.
+   */
+  requirements: {
+    field: 'equipment',
+    optionsKey: 'equipment',
+    title: 'What you need for this role',
+    sub: 'Tick everything you already have. Be honest — we would rather know now.',
+    note:
+      'If you do not have all of these during the training period, your contract will be terminated.',
+  },
+
   /** Adds the voice note to the multipart body, after the CV. */
-  appendExtras: (form, extras) => appendVoice(form, extras.voice),
+  appendExtras: (form, extras) => {
+    appendVoice(form, extras.voice);
+    // One entry per ticked box, which is how a browser sends a multi-select
+    // and what the server's normaliser expects.
+    for (const value of extras.equipment ?? []) form.append('equipment', value);
+  },
 
   /** The design's words for the shared steps. */
   copy: {

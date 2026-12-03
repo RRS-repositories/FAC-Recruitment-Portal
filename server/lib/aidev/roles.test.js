@@ -33,7 +33,13 @@ import { AIDEV_DETAIL_OPTIONS, AIDEV_QUESTIONS, AIDEV_WRITTEN_QUESTIONS } from '
 const sha = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 const SALES_BEFORE = {
-  payload: 'b7b302a3df5047890643058eb069ef7c64c22c2e02262dc890a63bba51d858bb',
+  // Re-pinned on 2 Dec 2026, when the CV step gained the requirement
+  // checkboxes: `detailOptions` carries their list, so the payload the form is
+  // served changed. Nothing else did -- `questions`, `written`, `role` and both
+  // prompt hashes below are untouched, which is the proof that this added a
+  // field to the form without changing what is scored or what the model is
+  // asked.
+  payload: '656edcfb6398d51c48213221f767db29f0d7b4f7d67398b5498d66cdc2beeda9',
   questions: '68e4d48dfd4125dc16e1255e99d1d4567026ac27171da5bc43938d9f75267bf9',
   written: '139c72ab4299431523728035bc34e80099070f6020b804b2e996184bfa6ed2a8',
   role: '6f3cb0fde947a498fa2981cd544f6231c0bc58f1c6709f7489f31672523a273a',

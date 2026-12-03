@@ -17,6 +17,10 @@ const VARIANTS = {
   white: 'bg-white text-violet-deep shadow-[0_14px_30px_-10px_rgba(0,0,0,0.5)] hover:brightness-95',
   quiet: 'text-violet-deep hover:bg-lav-soft',
   danger: 'border-[1.5px] border-line bg-white text-danger hover:border-danger',
+  // Solid status colours, for the onboarding review: approve is green,
+  // sending documents back is amber — as the signed-off design has them.
+  success: 'bg-ok text-white hover:brightness-110 disabled:hover:brightness-100',
+  caution: 'bg-warn text-white hover:brightness-110 disabled:hover:brightness-100',
 };
 
 const SIZES = {

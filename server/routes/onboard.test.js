@@ -104,6 +104,7 @@ const PDF = Buffer.concat([Buffer.from([0x25, 0x50, 0x44, 0x46]), Buffer.from('-
 const BANK = {
   bankHolderName: 'Thandi Nkosi',
   bankName: 'FNB',
+  bankAccountType: 'savings',
   bankAccountNumber: '62 1234 5678 9',
   bankBranchCode: '250655',
 };
@@ -147,7 +148,7 @@ test('the page carries the role’s fields, limits and the candidate’s name', 
   assert.deepEqual(out.body.idDocument.accept, ['.pdf', '.jpg', '.jpeg', '.png']);
   assert.deepEqual(
     out.body.bankFields.map((f) => f.name),
-    ['bankHolderName', 'bankName', 'bankAccountNumber', 'bankBranchCode'],
+    ['bankHolderName', 'bankName', 'bankAccountType', 'bankAccountNumber', 'bankBranchCode'],
   );
 });
 

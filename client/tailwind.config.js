@@ -59,6 +59,8 @@ export default {
           from: { opacity: '0', transform: 'translateX(16px)' },
           to: { opacity: '1', transform: 'none' },
         },
+        // The side panel: in from the right edge, the whole way.
+        'panel-in': { from: { transform: 'translateX(100%)' }, to: { transform: 'none' } },
         'pulse-ring': {
           '0%': { boxShadow: '0 0 0 0 rgba(109,40,217,0.45)' },
           '100%': { boxShadow: '0 0 0 12px rgba(109,40,217,0)' },
@@ -69,6 +71,7 @@ export default {
         'pop-in': 'pop-in 0.3s cubic-bezier(0.22, 1, 0.36, 1) both',
         'fade-in': 'fade-in 0.25s ease both',
         'slide-in': 'slide-in 0.3s cubic-bezier(0.22, 1, 0.36, 1) both',
+        'panel-in': 'panel-in 0.25s cubic-bezier(0.22, 1, 0.36, 1) both',
         'pulse-ring': 'pulse-ring 1.6s ease-out infinite',
         shimmer: 'shimmer 1.4s linear infinite',
       },

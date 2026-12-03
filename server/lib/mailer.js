@@ -69,15 +69,25 @@ async function toFile(message) {
   await mkdir(dir, { recursive: true });
 
   const file = path.join(dir, `${stamp()}--${slug(message.template ?? 'email')}--${slug(message.to)}.txt`);
+  // A file a manager attached is bytes, not text: say what it was rather than
+  // dumping it into a file meant to be read.
   const attachments = (message.attachments ?? [])
-    .map((a) => `\n\n--- attachment: ${a.filename} ---\n${a.content}`)
+    .map((a) =>
+      Buffer.isBuffer(a.content)
+        ? `\n\n--- attachment: ${a.filename} (${a.content.length} bytes, not shown) ---`
+        : `\n\n--- attachment: ${a.filename} ---\n${a.content}`,
+    )
     .join('');
+  const list = (v) => (Array.isArray(v) ? v.join(', ') : v);
 
   await writeFile(
     file,
     [
-      `From: ${sender().formatted}`,
+      `From: ${message.from ?? sender().formatted}`,
       `To: ${message.toName ? `"${message.toName}" <${message.to}>` : message.to}`,
+      ...(message.cc?.length ? [`Cc: ${list(message.cc)}`] : []),
+      ...(message.bcc?.length ? [`Bcc: ${list(message.bcc)}`] : []),
+      ...(message.replyTo ? [`Reply-To: ${message.replyTo}`] : []),
       `Subject: ${message.subject}`,
       `Template: ${message.template ?? '—'}`,
       `Written: ${new Date().toISOString()}`,
@@ -99,14 +109,20 @@ async function toFile(message) {
 /**
  * Sends one email, or writes it. Throws on failure — the caller records the
  * error and lets the queue retry.
+ *
+ * `from`, `replyTo`, `cc` and `bcc` are for the one email a manager writes by
+ * hand (lib/managerEmail.js), which goes out from its own mailbox. Every
+ * template leaves them unset and gets the portal's sender, as before.
  */
 export async function sendMail(message) {
   if (mailMode() === 'file') return toFile(message);
 
   const info = await smtp().sendMail({
-    from: sender().formatted,
+    from: message.from ?? sender().formatted,
     to: message.toName ? `"${message.toName}" <${message.to}>` : message.to,
-    replyTo: process.env.MAIL_REPLY_TO || undefined,
+    cc: message.cc?.length ? message.cc : undefined,
+    bcc: message.bcc?.length ? message.bcc : undefined,
+    replyTo: message.replyTo ?? (process.env.MAIL_REPLY_TO || undefined),
     subject: message.subject,
     text: message.text,
     html: message.html,

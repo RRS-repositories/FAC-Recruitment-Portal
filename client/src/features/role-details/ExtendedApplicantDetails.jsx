@@ -48,6 +48,10 @@ export function ExtendedApplicantDetails({
   assessment,
   fields,
   renderVoice,
+  // An extra panel under Details, for an answer a flat key/label grid cannot
+  // show -- sales' requirement checkboxes are a list, not a value. Optional,
+  // so every other role's panel is exactly what it was.
+  renderExtra,
 }) {
   // ApplicantRow drops its detail to refetch it after an action (a new link,
   // attendance). Holding on to the last one keeps this on screen meanwhile --
@@ -92,6 +96,10 @@ export function ExtendedApplicantDetails({
           ))}
         </dl>
       </div>
+
+      {renderExtra ? (
+        <div className="mt-5 border-t border-line pt-4">{renderExtra(detail)}</div>
+      ) : null}
 
       <div className="mt-5 border-t border-line pt-4">
         <SectionTitle>Written answers</SectionTitle>

@@ -94,6 +94,9 @@ export function bankForStorage(apiKey, submitted, env = process.env) {
     // A digits field ignores the spaces people type into account numbers.
     if (field.digits) value = value.replace(/[\s-]/g, '');
     if (value.length > field.max) value = value.slice(0, field.max);
+    // A choice must be one of its options. Anything else is dropped, the same
+    // as an undeclared field: the form could not have sent it.
+    if (field.options && !isOption(field, value)) value = '';
     if (!value) continue;
 
     if (field.name === 'bankHolderName') holderName = value;
@@ -123,10 +126,13 @@ export function missingBankFields(apiKey, submitted) {
   for (const field of bankFieldsFor(apiKey)) {
     const raw = submitted?.[field.name];
     const value = typeof raw === 'string' ? raw.trim() : '';
-    if (!value) out.push(field.name);
+    // A choice that is not one of the options is as unanswered as a blank.
+    if (!value || (field.options && !isOption(field, value))) out.push(field.name);
   }
   return out;
 }
+
+const isOption = (field, value) => field.options.some((o) => o.value === value);
 
 /**
  * The full, correct details for the one candidate a manager has opened.
@@ -158,6 +164,11 @@ export function bankForManager(apiKey, row, env = process.env) {
 
     const raw = stored?.[field.name] ?? null;
     if (raw === null) return { name: field.name, label: field.label, value: null };
+    if (field.options) {
+      // Shown as its words ("Current / Cheque"), not the stored value.
+      const option = field.options.find((o) => o.value === raw);
+      return { name: field.name, label: field.label, value: option ? option.label : String(raw) };
+    }
     if (!field.encrypted) return { name: field.name, label: field.label, value: String(raw) };
 
     try {

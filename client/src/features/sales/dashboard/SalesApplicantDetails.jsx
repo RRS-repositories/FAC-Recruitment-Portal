@@ -4,7 +4,8 @@ import { adminVoiceNote } from '@/lib/api';
 import { formatDateTime, formatDuration } from '@/lib/format';
 import { ExtendedApplicantDetails } from '@/features/role-details/ExtendedApplicantDetails';
 import { SectionTitle } from '@/features/role-details/DetailParts';
-import { SALES_FIELDS, voiceNoteFilename } from './salesDetail';
+import { cn } from '@/lib/cn';
+import { SALES_EQUIPMENT, SALES_FIELDS, equipmentSummary, voiceNoteFilename } from './salesDetail';
 
 /**
  * The sales applicant's part of the expanded dashboard row.
@@ -163,6 +164,66 @@ function VoiceNote({ applicant, voice }) {
   );
 }
 
+/**
+ * What the candidate said they have, and — the point of the panel — what they
+ * said they do not.
+ *
+ * Every requirement is listed, ticked or not, so a manager reads the same four
+ * lines on every application instead of inferring a gap from a short list.
+ * Missing items are called out in words as well as colour, because "three of
+ * four" is the number that decides whether to ask about it at interview.
+ */
+function Requirements({ profile }) {
+  const { asked, have, missing, total } = equipmentSummary(profile);
+
+  // An application submitted before the question existed. Saying so is better
+  // than showing four crosses against someone who was never asked.
+  if (!asked) {
+    return (
+      <>
+        <SectionTitle>Requirements</SectionTitle>
+        <p className="text-[0.82rem] text-muted">Not asked — applied before this question was added.</p>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <SectionTitle>
+        Requirements
+        <span className={cn('ml-2 font-normal', missing.length ? 'text-warn' : 'text-ok')}>
+          · {have.length} of {total}
+          {missing.length ? ` · missing ${missing.length}` : ' · has everything'}
+        </span>
+      </SectionTitle>
+      <ul className="grid gap-1.5">
+        {SALES_EQUIPMENT.map((item) => {
+          const held = have.includes(item);
+          return (
+            <li key={item} className="flex items-start gap-2 text-[0.82rem] leading-snug">
+              <span
+                aria-hidden="true"
+                className={cn('mt-px font-bold', held ? 'text-ok' : 'text-danger')}
+              >
+                {held ? '✓' : '✗'}
+              </span>
+              <span className={held ? 'text-body' : 'font-semibold text-danger'}>
+                {item}
+                <span className="sr-only">{held ? ' — has this' : ' — does not have this'}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {missing.length ? (
+        <p className="mt-2 text-[0.78rem] text-muted">
+          They were told that missing any of these during training ends the contract.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 export function SalesApplicantDetails({ applicant, detail, writtenQuestions, assessment }) {
   return (
     <ExtendedApplicantDetails
@@ -171,6 +232,7 @@ export function SalesApplicantDetails({ applicant, detail, writtenQuestions, ass
       assessment={assessment}
       fields={SALES_FIELDS}
       renderVoice={(shown) => <VoiceNote applicant={applicant} voice={shown.voice ?? null} />}
+      renderExtra={(shown) => <Requirements profile={shown.profile ?? {}} />}
     />
   );
 }

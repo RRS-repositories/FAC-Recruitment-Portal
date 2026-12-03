@@ -78,15 +78,71 @@ test('normalisation trims, turns non-strings into blanks, and drops unknown keys
     noticePeriod: 7,
     salary: 'R100000',
   });
-  assert.deepEqual(clean, { city: 'Durban', qualification: '', experience: '', heardFrom: '', noticePeriod: '' });
+  assert.deepEqual(clean, {
+    city: 'Durban',
+    qualification: '',
+    experience: '',
+    heardFrom: '',
+    noticePeriod: '',
+    // The multi-select is always an array, even when the body carried no
+    // equipment key at all.
+    equipment: [],
+  });
 });
 
-test('what is stored: the five fields, with an unanswered heard-from as null', () => {
+test('what is stored: the six fields, with an unanswered heard-from as null', () => {
   assert.deepEqual(profileForStorage(normaliseProfile({ ...VALID, heardFrom: '' })), {
     city: 'Cape Town',
     qualification: 'Matric / NSC',
     experience: '1–2 years',
     heardFrom: null,
     noticePeriod: '1 month',
+    equipment: [],
   });
+});
+
+/*
+ * The equipment multi-select.
+ *
+ * It is the only array in the bag, and the only answer where "they ticked
+ * nothing" is a real answer rather than a missing one -- so an empty array has
+ * to survive, and must never become null or a blank string.
+ */
+test('equipment: one tick arrives as a bare string, several as an array', () => {
+  const one = normaliseProfile({ ...VALID, equipment: 'Stable internet connection' });
+  assert.deepEqual(one.equipment, ['Stable internet connection']);
+
+  const many = normaliseProfile({
+    ...VALID,
+    equipment: ['Stable internet connection', 'Working laptop / computer'],
+  });
+  // Stored in the list's own order, not the order they arrived, so two
+  // identical answers are identical rows.
+  assert.deepEqual(many.equipment, ['Working laptop / computer', 'Stable internet connection']);
+});
+
+test('equipment: ticking nothing is kept as an answer, not turned into null', () => {
+  assert.deepEqual(normaliseProfile({ ...VALID }).equipment, []);
+  assert.deepEqual(profileForStorage(normaliseProfile({ ...VALID })).equipment, []);
+});
+
+test('equipment: a value the form could not have sent is dropped', () => {
+  const clean = normaliseProfile({
+    ...VALID,
+    equipment: ['Working laptop / computer', 'A company car', 42, null, { a: 1 }],
+  });
+  assert.deepEqual(clean.equipment, ['Working laptop / computer']);
+});
+
+test('equipment: the same tick twice is stored once', () => {
+  const clean = normaliseProfile({
+    ...VALID,
+    equipment: ['Stable internet connection', 'Stable internet connection'],
+  });
+  assert.deepEqual(clean.equipment, ['Stable internet connection']);
+});
+
+test('equipment is never required — none ticked is still a valid application', () => {
+  assert.deepEqual(validateProfile(normaliseProfile({ ...VALID })), {});
+  assert.deepEqual(validateProfile(normaliseProfile({ ...VALID, equipment: [] })), {});
 });

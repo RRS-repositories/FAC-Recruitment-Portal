@@ -51,3 +51,43 @@ export const SALES_FIELDS = Object.freeze([
   { key: 'heardFrom', label: 'Heard about us' },
   { key: 'noticePeriod', label: 'Notice period' },
 ]);
+
+/**
+ * The kit the role asks for, in the order the form offers it.
+ *
+ * `profile.equipment` stores only what the candidate ticked, so the full list
+ * has to be known here to say what is MISSING -- which is the thing a manager
+ * is actually reading this for.
+ *
+ * **The source of truth is the server's `SALES_DETAIL_OPTIONS.equipment`.** It
+ * is repeated rather than imported because this file must stay free of
+ * cross-boundary imports, so `salesDetail.test.js` reads the server's own file
+ * and fails if the two lists ever differ.
+ */
+export const SALES_EQUIPMENT = Object.freeze([
+  'Working laptop / computer',
+  'USB noise-cancelling headset with mic',
+  'Stable internet connection',
+  'Power backup / able to work through outages',
+]);
+
+/**
+ * What they have, what they do not, and whether this application was even
+ * asked.
+ *
+ * `asked` is false only for an application submitted before the question
+ * existed: those have no `equipment` key at all, and must not be shown as
+ * someone who ticked nothing. An empty array is a real answer.
+ */
+export function equipmentSummary(profile) {
+  const stored = profile?.equipment;
+  if (!Array.isArray(stored)) return { asked: false, have: [], missing: [], total: SALES_EQUIPMENT.length };
+
+  const have = SALES_EQUIPMENT.filter((item) => stored.includes(item));
+  return {
+    asked: true,
+    have,
+    missing: SALES_EQUIPMENT.filter((item) => !stored.includes(item)),
+    total: SALES_EQUIPMENT.length,
+  };
+}

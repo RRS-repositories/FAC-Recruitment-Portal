@@ -210,6 +210,28 @@ export function adminApplications({ status, role, q, page = 1, from, to, sort, a
 export const adminApplication = (id) =>
   request(`/recruit/admin/applications/${id}`, { headers: withAuth() });
 
+/** Who a hand-written email is sent as, and whether mail is really delivered. */
+export const adminComposeConfig = () => request('/recruit/admin/compose', { headers: withAuth() });
+
+/**
+ * Sends one email a manager wrote to one candidate. `body` is the editor as a
+ * tree (features/email/bodyTree.js), never HTML — the server builds the HTML.
+ * The recipient is the candidate on file; it is not ours to name here.
+ */
+export function adminSendEmail(applicantId, { subject, body, cc, bcc, files = [] }) {
+  const form = new FormData();
+  form.set('subject', subject);
+  form.set('body', JSON.stringify(body));
+  if (cc) form.set('cc', cc);
+  if (bcc) form.set('bcc', bcc);
+  for (const file of files) form.append('attachments', file, file.name);
+  return request(`/recruit/admin/applications/${applicantId}/email`, {
+    method: 'POST',
+    body: form,
+    headers: withAuth(),
+  });
+}
+
 /**
  * Accept or decline.
  *

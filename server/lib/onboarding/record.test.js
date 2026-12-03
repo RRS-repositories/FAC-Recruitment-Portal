@@ -17,6 +17,7 @@ const SALES = 'sa_sales';
 const SUBMITTED = {
   bankHolderName: '  Thandi Nkosi  ',
   bankName: 'FNB',
+  bankAccountType: 'current',
   bankAccountNumber: '62 1234 5678 9',
   bankBranchCode: '250655',
 };
@@ -81,7 +82,7 @@ test('a field the role does not declare is dropped, not stored', () => {
   // probe or a bug, and storing it would make the column un-auditable.
   assert.equal('bankIfsc' in stored.bankDetails, false);
   assert.equal('nonsense' in stored.bankDetails, false);
-  assert.deepEqual(Object.keys(stored.bankDetails), ['bankAccountNumber', 'bankBranchCode']);
+  assert.deepEqual(Object.keys(stored.bankDetails), ['bankAccountType', 'bankAccountNumber', 'bankBranchCode']);
 });
 
 test('non-strings and overlong values cannot get in', () => {
@@ -114,12 +115,27 @@ test('every declared field is required', () => {
   assert.deepEqual(missingBankFields(SALES, {}), [
     'bankHolderName',
     'bankName',
+    'bankAccountType',
     'bankAccountNumber',
     'bankBranchCode',
   ]);
   assert.deepEqual(missingBankFields(SALES, SUBMITTED), []);
   // A bank account with no branch code cannot be paid into.
   assert.deepEqual(missingBankFields(SALES, { ...SUBMITTED, bankBranchCode: '  ' }), ['bankBranchCode']);
+});
+
+test('an account type that is not one of the choices counts as not answered', () => {
+  for (const bad of ['cheque', 'SAVINGS', 'savings; drop table', ['savings']]) {
+    assert.deepEqual(missingBankFields(SALES, { ...SUBMITTED, bankAccountType: bad }), ['bankAccountType'], String(bad));
+    assert.equal(bankForStorage(SALES, { ...SUBMITTED, bankAccountType: bad }, KEY).bankDetails.bankAccountType, undefined);
+  }
+});
+
+test('the account type is stored as its value, readable, and shown as its words', () => {
+  const stored = bankForStorage(SALES, SUBMITTED, KEY);
+  assert.equal(stored.bankDetails.bankAccountType, 'current', 'plain, not ciphertext');
+  const shown = bankForManager(SALES, { bank_details: stored.bankDetails }, KEY);
+  assert.equal(shown.find((f) => f.name === 'bankAccountType').value, 'Current / Cheque');
 });
 
 test('a role that collects nothing is never missing anything', () => {
@@ -142,6 +158,7 @@ test('the manager gets the full details, in the role’s order with its labels',
     [
       ['Account holder name', 'Thandi Nkosi'],
       ['Bank name', 'FNB'],
+      ['Account type', 'Current / Cheque'],
       ['Account number', '6212345678 9'.replace(/\s/g, '')],
       ['Branch code', '250655'],
     ],
@@ -179,9 +196,9 @@ test('with no key, the fields report no-key rather than throwing at the route', 
 
 test('a missing field reads as null, with its label still present', () => {
   const shown = bankForManager(SALES, { bank_details: {} }, KEY);
-  assert.equal(shown.length, 4, 'every declared field is listed');
+  assert.equal(shown.length, 5, 'every declared field is listed');
   for (const field of shown) assert.equal(field.value, null);
-  assert.equal(shown[3].label, 'Branch code');
+  assert.equal(shown.at(-1).label, 'Branch code');
 });
 
 test('token days come from the role, not from a constant', () => {
