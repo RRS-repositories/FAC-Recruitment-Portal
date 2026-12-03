@@ -13,9 +13,12 @@ const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 
 const up = await readFile(path.join(dir, 'recruit_016_sales_role.sql'), 'utf8');
 const down = await readFile(path.join(dir, 'recruit_016_sales_role_down.sql'), 'utf8');
 
+// Split on either line ending. On a Windows checkout (core.autocrlf) every line
+// ends in `\r`, which kept `--.*$` from matching, so no comment was stripped
+// and the checks below read prose as SQL, on Windows only.
 const code = (sql) =>
   sql
-    .split('\n')
+    .split(/\r?\n/)
     .map((line) => line.replace(/--.*$/, ''))
     .join('\n');
 

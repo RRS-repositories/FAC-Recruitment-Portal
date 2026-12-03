@@ -16,7 +16,12 @@ import {
 // helpers read are taken from its source text instead: each entry's key,
 // country and navName, in file order. A role added without a navName fails
 // here rather than quietly showing its full job title in the menu.
-const ROLES_SOURCE = readFileSync(new URL('../../data/roles.js', import.meta.url), 'utf8');
+//
+// Line endings are normalised first: the pattern below is written for `\n`,
+// and a Windows checkout (core.autocrlf) has `\r\n`, which made it find no
+// roles at all and fail every test here, on Windows only.
+const ROLES_SOURCE = readFileSync(new URL('../../data/roles.js', import.meta.url), 'utf8')
+  .replace(/\r\n/g, '\n');
 const ROLES = Object.fromEntries(
   [...ROLES_SOURCE.matchAll(
     /\n {2}(?:'[\w-]+'|\w+): \{\n {4}key: '([\w-]+)',[\s\S]*?\n {4}country: '([^']+)',[\s\S]*?\n {4}title: '([^']+)',\n(?: {4}\/\/.*\n)* {4}navName: '([^']+)',/g,
