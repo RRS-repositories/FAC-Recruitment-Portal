@@ -822,7 +822,30 @@ export function createAdminRouter() {
       const byStage = Object.fromEntries([...HIRE_STAGES].map((s) => [s, 0]));
       for (const row of counts) byStage[row.stage] = row.n;
 
-      return res.json({ ok: true, stage, counts: byStage, candidates: rows });
+      /*
+       * Attended, and not yet decided: the Selected / Not selected decision is
+       * taken on this page (decided 3 Dec 2026), so these are listed here
+       * too, ahead of the pipeline. Nothing about them is stored until the
+       * decision is -- they are attended interviews with no onboarding record,
+       * for an applicant who has none either. One per applicant, their latest.
+       */
+      const { rows: awaiting } = await pool.query(
+        `SELECT DISTINCT ON (a.id)
+                i.id AS interview_id, i.starts_at AS interview_at,
+                a.id AS applicant_id, a.full_name, a.email, a.role, a.final_score
+           FROM recruit_interviews i
+           JOIN recruit_applicants a ON a.id = i.applicant_id
+          WHERE i.status = 'attended'
+            AND NOT EXISTS (
+                  SELECT 1 FROM recruit_onboarding o
+                    JOIN recruit_interviews i2 ON i2.id = o.interview_id
+                   WHERE i2.applicant_id = a.id)
+          ORDER BY a.id, i.starts_at DESC
+          LIMIT 200`,
+      );
+      awaiting.sort((x, y) => new Date(y.interview_at) - new Date(x.interview_at));
+
+      return res.json({ ok: true, stage, counts: byStage, candidates: rows, awaiting });
     } catch (error) {
       console.error('[fac-recruit] onboarding list failed:', error.message);
       return res.status(503).json({ ok: false, error: 'Could not load the onboarding pipeline.' });

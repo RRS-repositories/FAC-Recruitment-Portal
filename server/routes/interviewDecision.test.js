@@ -371,6 +371,17 @@ test('the counts are over the whole pipeline, not the page of rows', async () =>
   assert.ok(sql.some((s) => s.includes('GROUP BY stage')));
 });
 
+test('attended candidates nobody has decided on are listed for a decision', async () => {
+  reset();
+  const out = await get('/onboarding');
+  assert.deepEqual(out.body.awaiting, []);
+  const sql = statements(out.log).find((s) => s.includes("i.status = 'attended'"));
+  assert.ok(sql, 'the awaiting-decision query ran');
+  // Only interviews with no decision, for applicants with none on any interview.
+  assert.match(sql, /NOT EXISTS \( SELECT 1 FROM recruit_onboarding o JOIN recruit_interviews i2 ON i2\.id = o\.interview_id WHERE i2\.applicant_id = a\.id\)/);
+  assert.match(sql, /DISTINCT ON \(a\.id\)/);
+});
+
 test('a stage filter is passed to the query', async () => {
   reset();
   const out = await get('/onboarding?stage=selected');

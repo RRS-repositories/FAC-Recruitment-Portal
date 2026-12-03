@@ -39,33 +39,52 @@ const HOW = 'You will be able to read the whole contract, then sign it on screen
 const AFTER = 'Once you have signed, you will be able to download your copy straight away, and we will email it to you as well.';
 const QUESTIONS = 'If anything in the contract is unclear, or you think something is wrong, reply to this email before signing and we will help.';
 
+/*
+ * What the candidate must know before signing (decided 3 Dec 2026): a six-week
+ * probation, a permanent contract after it, the training fee if they leave or
+ * are let go, and training details to follow in another email. No amount is
+ * given here -- the contract itself sets it out.
+ */
+const POINTS_HEADING = 'Before you sign, please note:';
+const POINTS = Object.freeze([
+  'This is a probation contract for 6 weeks.',
+  'Once you pass the 6-week probation, you will be offered a permanent contract.',
+  'If you leave, or your contract is ended, the cost of your training will be deducted from what is owed to you. The amount is set out in the contract.',
+  'Details of your training will be sent to you in a separate email.',
+]);
+const POINTS_TEXT = [POINTS_HEADING, ...POINTS.map((point) => `  • ${point}`)].join('\n');
+const POINTS_HTML =
+  p(`<strong>${esc(POINTS_HEADING)}</strong>`) +
+  `<ul style="margin:0 0 16px;padding-left:22px;font-size:15px;line-height:1.7;color:#374151;">${POINTS.map((point) => `<li style="margin:0 0 6px;">${esc(point)}</li>`).join('')}</ul>`;
+
 registerTemplate({
   key: 'recruit.contract.sent',
-  title: 'Your contract is ready to sign',
+  title: 'Your probation contract is ready to sign',
   audience: 'candidate',
-  when: 'When a manager sends a Contract for Services.',
-  description: 'Carries the link to read and sign the contract on screen. The link expires; the email says when.',
+  when: 'When a manager sends a contract.',
+  description: 'Carries the link to read and sign the contract on screen, and the four points to know first: 6-week probation, permanent contract after it, the training fee on leaving, training details to follow. The link expires; the email says when.',
   mergeFields: ['candidateName', 'token', 'expiryDays'],
   sample: SAMPLE,
   render: (data) => {
     const name = firstNameOf(data.candidateName);
     const link = contractUrl(data.token);
     const days = data.expiryDays ?? 7;
-    const OPENING = 'Congratulations again. Your Contract for Services is ready for you to read and sign.';
+    const OPENING = 'Congratulations again. Your 6-week probation contract is ready for you to read and sign.';
     const DEADLINE = `The link is personal to you and works for ${days} days.`;
     return {
-      subject: 'Your Contract for Services is ready to sign',
+      subject: 'Your 6-week probation contract is ready to sign',
       text: [
-        `Dear ${name},`, '', OPENING, '', HOW, '',
+        `Dear ${name},`, '', OPENING, '', POINTS_TEXT, '', HOW, '',
         `▶ Read and sign my contract: ${link}`, '',
         DEADLINE, '', AFTER, '', QUESTIONS, '', SIGN_OFF,
       ].join('\n'),
       html: shell({
-        heading: 'Your contract is ready',
-        preview: `Your Contract for Services is ready to read and sign, ${name}.`,
+        heading: 'Your probation contract is ready',
+        preview: `Your 6-week probation contract is ready to read and sign, ${name}.`,
         body: [
           greeting(name),
           p(esc(OPENING)),
+          POINTS_HTML,
           p(esc(HOW)),
           button(link, 'Read and sign my contract'),
           callout(esc(DEADLINE)),
@@ -82,28 +101,29 @@ registerTemplate({
   title: 'A new link to sign your contract',
   audience: 'candidate',
   when: 'When a manager sends the contract link again.',
-  description: 'The same contract, with a new link. Says plainly that any earlier link has stopped working.',
+  description: 'The same contract, with a new link and the same four points. Says plainly that any earlier link has stopped working.',
   mergeFields: ['candidateName', 'token', 'expiryDays'],
   sample: SAMPLE,
   render: (data) => {
     const name = firstNameOf(data.candidateName);
     const link = contractUrl(data.token);
     const days = data.expiryDays ?? 7;
-    const OPENING = 'Here is a new link to read and sign your Contract for Services. The contract itself has not changed.';
+    const OPENING = 'Here is a new link to read and sign your 6-week probation contract. The contract itself has not changed.';
     const DEADLINE = `This link works for ${days} days. Any earlier link we sent you no longer works.`;
     return {
-      subject: 'A new link to sign your Contract for Services',
+      subject: 'A new link to sign your probation contract',
       text: [
-        `Dear ${name},`, '', OPENING, '',
+        `Dear ${name},`, '', OPENING, '', POINTS_TEXT, '',
         `▶ Read and sign my contract: ${link}`, '',
         DEADLINE, '', AFTER, '', QUESTIONS, '', SIGN_OFF,
       ].join('\n'),
       html: shell({
         heading: 'A new link for your contract',
-        preview: `A new link to sign your contract, ${name}.`,
+        preview: `A new link to sign your probation contract, ${name}.`,
         body: [
           greeting(name),
           p(esc(OPENING)),
+          POINTS_HTML,
           button(link, 'Read and sign my contract'),
           callout(esc(DEADLINE)),
           p(esc(AFTER)),

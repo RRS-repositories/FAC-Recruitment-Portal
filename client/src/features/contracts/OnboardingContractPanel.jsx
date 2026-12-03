@@ -18,8 +18,14 @@ import { STATUS, readinessProblems } from './contractFields';
  * and, whatever the stage, the hire's latest contract with a way into it on
  * the Contracts page (resend, withdraw, files).
  *
- * Self-contained on purpose: the onboarding dialog gives it the record and a
- * refresh callback, and nothing else in that dialog had to change. The send
+ * While the documents are in and the role has a contract, this section holds
+ * the dialog's decision: one green "Approve & send contract" beside "Request
+ * resubmission" (the dialog's own reason box, through onRequestResubmit). It
+ * tells the dialog what it is offering through onNext, so the dialog drops its
+ * separate "Approve documents" -- kept only for a role with no contract. When a
+ * contract cannot be sent the green button stays, greyed, with why beneath.
+ *
+ * The send
  * form is the Contracts page's own, shown inline -- a dialog inside a dialog
  * would fight over Escape and focus -- with the email fixed to the
  * applicant's.
@@ -50,7 +56,7 @@ function useHoldOpen(active) {
   }, [active]);
 }
 
-export function OnboardingContractPanel({ record, onChanged }) {
+export function OnboardingContractPanel({ record, onChanged, onNext, onRequestResubmit, asking = false, busy: outerBusy = false }) {
   const id = record?.id;
   const relevant = STAGES.has(record?.stage);
 
@@ -68,9 +74,14 @@ export function OnboardingContractPanel({ record, onChanged }) {
       const [hire, settings] = await Promise.all([adminOnboardingContracts(id), adminContractsSetup()]);
       setData(hire);
       setSetup(settings);
+      onNext?.(hire?.next ?? null);
     } catch (failure) {
       setError(failure.message);
+      // Unknown: the dialog falls back to its own Approve documents, so a
+      // failed load never leaves the manager without a way to decide.
+      onNext?.(null);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   // Reloaded when the stage changes underneath (Approve documents pressed).
@@ -159,14 +170,17 @@ export function OnboardingContractPanel({ record, onChanged }) {
           </Link>
         </div>
       ) : data && !composing && (next === 'send' || next === 'approve_and_send') ? (
-        <p className="mt-2 text-[0.86rem] text-muted">No contract sent yet.</p>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-line py-2.5">
+          <span className="text-[0.84rem] font-medium text-muted">Status</span>
+          <span className="text-right text-[0.86rem] font-semibold text-ink">Not sent</span>
+        </div>
       ) : null}
 
       {data?.reason && (record.stage === 'documents_submitted' || record.stage === 'documents_approved') ? (
         <p className="mt-2 text-[0.86rem] text-muted">{data.reason}</p>
       ) : null}
 
-      {data && (next === 'send' || approve) && !composing
+      {data && next === 'send' && !composing
         ? blockers.map((p) => (
           <p key={p.text} className="mt-2 rounded-panel border-l-4 border-amber-400 bg-amber-50 px-4 py-3 text-[0.84rem] text-body">
             {p.text}
@@ -174,7 +188,7 @@ export function OnboardingContractPanel({ record, onChanged }) {
         ))
         : null}
 
-      {data && setup && !setup.canSend && (next === 'send' || approve) ? (
+      {data && setup && !setup.canSend && next === 'send' ? (
         <p className="mt-2 text-[0.84rem] text-muted">Contracts are sent from a named account. Sign in with your own to send one.</p>
       ) : null}
 
@@ -195,12 +209,47 @@ export function OnboardingContractPanel({ record, onChanged }) {
             onClose={finish}
           />
         </div>
+      ) : approve && data && setup ? (
+        asking ? null : (
+          <>
+            <div className="mt-5 flex flex-wrap gap-2.5">
+              <Button
+                variant="success"
+                onClick={() => setComposing(true)}
+                disabled={!canSend || outerBusy}
+                aria-describedby={canSend ? undefined : 'hire-contract-blocked'}
+                className="flex-1"
+              >
+                <Icon name="check" size={16} aria-hidden="true" />
+                Approve &amp; send contract
+              </Button>
+              <Button variant="caution" onClick={() => onRequestResubmit?.()} disabled={outerBusy}>
+                Request resubmission
+              </Button>
+            </div>
+            {canSend ? null : (
+              <div id="hire-contract-blocked" className="mt-2 space-y-1.5">
+                {setup.canSend ? (
+                  blockers.map((p) => (
+                    <p key={p.text} className="rounded-panel border-l-4 border-amber-400 bg-amber-50 px-4 py-3 text-[0.84rem] text-body">
+                      {p.text}
+                    </p>
+                  ))
+                ) : (
+                  <p className="text-[0.84rem] text-muted">
+                    Contracts are sent from a named account. Sign in with your own to approve and send.
+                  </p>
+                )}
+              </div>
+            )}
+          </>
+        )
       ) : (
         <div className="mt-3 flex flex-wrap gap-2">
-          {(next === 'send' || approve) && canSend ? (
+          {next === 'send' && canSend ? (
             <Button size="sm" onClick={() => setComposing(true)}>
               <Icon name="file" size={15} aria-hidden="true" />
-              {approve ? 'Approve & send contract' : 'Send contract'}
+              Send contract
             </Button>
           ) : null}
           {next === 'hire' && setup?.canSend ? (

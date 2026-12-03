@@ -141,3 +141,21 @@ test('dev converter: a valid PDF of the text, every page marked as a preview', a
   const offsets = [...pdf.slice(xref).matchAll(/^(\d{10}) 00000 n $/gm)].map((m) => Number(m[1]));
   offsets.forEach((o, i) => assert.equal(pdf.slice(o, o + `${i + 1} 0 obj`.length), `${i + 1} 0 obj`));
 });
+
+test('emails: the signing emails carry the four probation points, in text and HTML', () => {
+  const POINTS = [
+    /probation contract for 6 weeks/,
+    /Once you pass the 6-week probation, you will be offered a permanent contract/,
+    /If you leave, or your contract is ended, the cost of your training will be deducted/,
+    /Details of your training will be sent to you in a separate email/,
+  ];
+  for (const key of ['recruit.contract.sent', 'recruit.contract.link']) {
+    const out = getTemplate(key).render({ candidateName: 'Casey Candidate', token: 'abc123', expiryDays: 3 });
+    assert.match(out.subject, /probation contract/, key);
+    for (const point of POINTS) {
+      assert.match(out.text, point, `${key} text`);
+      assert.match(out.html, point, `${key} html`);
+    }
+    assert.match(out.text, /3 days/);
+  }
+});

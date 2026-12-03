@@ -67,6 +67,7 @@ export async function loadContext(row, db) {
   if (!record) throw new Error(`applicant ${row.applicant_id} no longer exists`);
 
   const role = ROLE_BY_API_KEY[record.role] ?? null;
+  const hideInterviewer = Boolean(extendedRole(record.role)?.hideInterviewerName);
   const tz = record.candidate_tz || role?.timezone || UK;
 
   const context = {
@@ -83,7 +84,13 @@ export async function loadContext(row, db) {
     roleCountry: role?.country ?? '',
     roleSlug: role?.slug ?? '',
 
-    interviewerName: record.interviewer_name ?? 'a member of our team',
+    // What a candidate's email calls the interviewer. A role that keeps its
+    // interviewer unnamed (Sales) says "our team" everywhere instead, and its
+    // shortlisting email drops "our Admin Manager" with the name.
+    interviewerName: hideInterviewer ? 'our team' : (record.interviewer_name ?? 'a member of our team'),
+    interviewerHidden: hideInterviewer,
+    // The real name, for emails to the team (a Sales guest's "New interview").
+    interviewerRealName: record.interviewer_name ?? 'a member of our team',
     // Who the Mattermost post names as the interviewer. A role that puts its
     // own people on its interviews (Sales, via the same .env list as the Meet
     // invite) names the first of them there instead: for that role they are
