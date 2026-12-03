@@ -5,6 +5,7 @@ import { Logo } from '@/components/ui/Logo';
 import { Spinner } from '@/components/ui/Spinner';
 import { ROLES } from '@/data/roles';
 import { roleNavItems } from '@/features/dashboard/roleNav';
+import { ComposeProvider } from '@/features/email/compose';
 import { adminMe } from '@/lib/api';
 import { cn } from '@/lib/cn';
 
@@ -440,7 +441,8 @@ export function AdminShell({
             content start on one edge. */}
         <main id="main" className="min-w-0 flex-1">
           <div className="w-full px-4 py-6 sm:px-6 sm:py-7 lg:px-8">
-            {loading ? <Spinner centered label="Loading…" /> : children}
+            {/* Every admin page can open the one compose window. */}
+            <ComposeProvider>{loading ? <Spinner centered label="Loading…" /> : children}</ComposeProvider>
           </div>
         </main>
       </div>

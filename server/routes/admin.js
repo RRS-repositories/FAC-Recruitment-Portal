@@ -38,7 +38,19 @@ import {
 } from '../../shared/notSelectedReasons.js';
 import { cancelPendingFor, historyFor } from '../lib/outbox.js';
 import { describeTemplates } from '../lib/templates.js';
-import { mailMode } from '../lib/mailer.js';
+import { mailMode, sendMail } from '../lib/mailer.js';
+import multer from 'multer';
+import { randomUUID } from 'node:crypto';
+import {
+  EmailInputError,
+  LIMITS as EMAIL_LIMITS,
+  MANAGER_TEMPLATE,
+  checkAttachments,
+  checkSubject,
+  managerSender,
+  parseRecipients,
+  renderBody,
+} from '../lib/managerEmail.js';
 import { captchaMode } from '../lib/captcha.js';
 import { llmMode } from '../lib/llm.js';
 import { chatMode, chatMissing } from '../lib/chat.js';
@@ -845,6 +857,9 @@ export function createAdminRouter() {
           stage: row.stage,
           fullName: row.full_name,
           email: row.email,
+          // For the compose window, which writes to the applicant, not to
+          // this onboarding record.
+          applicantId: row.applicant_id,
           role: row.role,
           interviewAt: row.interview_at,
           decidedAt: row.decided_at,
@@ -2293,6 +2308,177 @@ export function createAdminRouter() {
       console.error('[fac-recruit] voice download failed:', error.message);
       return res.status(503).json({ ok: false, error: 'Could not fetch that file.' });
     }
+  });
+
+  // ── Writing to a candidate by hand ──────────────────────────────────────
+
+  /** What the compose box shows before anything is typed: who it sends as. */
+  router.get('/compose', (_req, res) => {
+    const from = managerSender();
+    return res.json({
+      ok: true,
+      from: { address: from.address, name: from.name, configured: from.configured },
+      mailMode: mailMode(),
+      limits: {
+        subject: EMAIL_LIMITS.subject,
+        recipients: EMAIL_LIMITS.recipients,
+        files: EMAIL_LIMITS.files,
+        fileBytes: EMAIL_LIMITS.fileBytes,
+        totalBytes: EMAIL_LIMITS.totalBytes,
+      },
+    });
+  });
+
+  // Generous for a person typing letters, tight for anything scripted.
+  const composeLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: Number(process.env.ADMIN_COMPOSE_MAX || 40),
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    message: { ok: false, error: 'That is a lot of emails in a short time. Please wait a few minutes.' },
+  });
+
+  const composeUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+      fileSize: EMAIL_LIMITS.fileBytes,
+      files: EMAIL_LIMITS.files,
+      // The body tree travels as a form field; this bounds it.
+      fieldSize: 2 * 1024 * 1024,
+    },
+  }).array('attachments', EMAIL_LIMITS.files);
+
+  /**
+   * Sends one email a manager wrote, to one candidate, now.
+   *
+   * Sent while the manager waits rather than queued: they are looking at the
+   * compose box, and "sent" or the real reason it was not is the answer they
+   * need — a queued letter that fails at 3am is a failure nobody sees. Nothing
+   * is retried behind their back; the box keeps what they wrote, so they can
+   * send again.
+   *
+   * Recorded afterwards as an outbox row that is already sent (so the drain
+   * never touches it) plus an audit entry naming the manager, which is what
+   * puts it in the candidate's email history. The body text is kept with it:
+   * "what did we tell them?" is the question a record of correspondence
+   * exists to answer. Attachments are listed by name and size, not kept.
+   */
+  router.post('/applications/:id/email', composeLimiter, (req, res) => {
+    composeUpload(req, res, async (uploadError) => {
+      if (uploadError) {
+        const message =
+          uploadError.code === 'LIMIT_FILE_SIZE'
+            ? 'Each attachment must be under 10 MB.'
+            : uploadError.code === 'LIMIT_FILE_COUNT' || uploadError.code === 'LIMIT_UNEXPECTED_FILE'
+              ? `At most ${EMAIL_LIMITS.files} attachments.`
+              : 'The attachments could not be read.';
+        return res.status(422).json({ ok: false, error: message, field: 'attachments' });
+      }
+
+      if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) {
+        return res.status(404).json({ ok: false, error: 'No such application.' });
+      }
+
+      let message;
+      try {
+        let tree;
+        try {
+          tree = JSON.parse(req.body?.body ?? 'null');
+        } catch {
+          throw new EmailInputError('The message could not be read.', 'body');
+        }
+        const subject = checkSubject(req.body?.subject);
+        const body = renderBody(tree);
+        const cc = parseRecipients(req.body?.cc, 'cc');
+        const bcc = parseRecipients(req.body?.bcc, 'bcc');
+        const attachments = checkAttachments(req.files ?? []);
+        message = { subject, ...body, cc, bcc, attachments };
+      } catch (error) {
+        if (error instanceof EmailInputError) {
+          return res.status(422).json({ ok: false, error: error.message, field: error.field });
+        }
+        throw error;
+      }
+
+      let applicant;
+      try {
+        const { rows } = await pool.query(
+          'SELECT id, full_name, email FROM recruit_applicants WHERE id = $1',
+          [req.params.id],
+        );
+        applicant = rows[0];
+      } catch (error) {
+        console.error('[fac-recruit] compose lookup failed:', error.message);
+        return res.status(503).json({ ok: false, error: 'Could not find that candidate just now.' });
+      }
+      if (!applicant) return res.status(404).json({ ok: false, error: 'No such application.' });
+
+      const from = managerSender();
+      let result;
+      try {
+        result = await sendMail({
+          template: MANAGER_TEMPLATE,
+          to: applicant.email,
+          toName: applicant.full_name,
+          from: from.formatted,
+          replyTo: from.address,
+          ...message,
+        });
+      } catch (error) {
+        console.error(`[fac-recruit] manager email to applicant ${applicant.id} failed:`, error.message);
+        // The server's own words: "Send As denied" and "mailbox full" call for
+        // different fixes, and the manager is the one who has to ask for one.
+        return res.status(502).json({
+          ok: false,
+          error: `The email was not sent. The mail server said: ${String(error.message).slice(0, 300)}`,
+        });
+      }
+
+      const record = {
+        subject: message.subject,
+        text: message.text,
+        sentBy: req.admin.email,
+        from: from.address,
+        cc: message.cc,
+        bcc: message.bcc,
+        attachments: message.attachments.map((a) => ({ name: a.filename, bytes: a.content.length })),
+        mode: result.mode,
+      };
+
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query(
+          `INSERT INTO recruit_outbox
+             (template, to_email, to_name, applicant_id, vars, dedupe_key, sent_at, attempts)
+           VALUES ($1, $2, $3, $4, $5, $6, now(), 1)`,
+          [
+            MANAGER_TEMPLATE,
+            applicant.email,
+            applicant.full_name,
+            applicant.id,
+            JSON.stringify(record),
+            `manager:${randomUUID()}`,
+          ],
+        );
+        await client.query(
+          `INSERT INTO recruit_audit (applicant_id, actor_email, action, payload)
+           VALUES ($1, $2, 'email_sent', $3)`,
+          [applicant.id, req.admin.email, JSON.stringify({ subject: message.subject, mode: result.mode })],
+        );
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        // It went. Saying otherwise would invite sending it twice — so say
+        // what is true: delivered, not filed.
+        console.error(`[fac-recruit] manager email to applicant ${applicant.id} sent but not recorded:`, error.message);
+        return res.json({ ok: true, mode: result.mode, recorded: false });
+      } finally {
+        client.release();
+      }
+
+      return res.json({ ok: true, mode: result.mode, recorded: true });
+    });
   });
 
   return router;

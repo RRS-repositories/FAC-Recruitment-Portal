@@ -102,8 +102,13 @@ export async function cancelPendingFor(client, interviewId, reason = 'superseded
 /** What has been sent to one applicant — the dashboard's delivery line. */
 export async function historyFor(applicantId) {
   const { rows } = await pool.query(
+    // The subject, and who wrote it, only for an email a manager wrote by
+    // hand: every other template's vars can hold a live booking token until
+    // the email is sent, and none of that belongs in a list.
     `SELECT id, template, to_email, send_after, attempts, last_error,
-            sent_at, cancelled_at, created_at
+            sent_at, cancelled_at, created_at,
+            CASE WHEN template = 'recruit.manager.message' THEN vars ->> 'subject' END AS subject,
+            CASE WHEN template = 'recruit.manager.message' THEN vars ->> 'sentBy' END AS sent_by
        FROM recruit_outbox
       WHERE applicant_id = $1
       ORDER BY created_at DESC

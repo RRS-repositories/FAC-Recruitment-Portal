@@ -14,6 +14,7 @@ import { formatDate, formatDateTime, formatDuration } from '@/lib/format';
 import { cn } from '@/lib/cn';
 import { RoleApplicantDetails } from '@/features/role-details/RoleApplicantDetails';
 import { hasRoleDetails } from '@/features/role-details/roleDetails';
+import { EmailLink } from '@/features/email/compose';
 
 const STATUS_TONE = { pending: 'warn', accepted: 'ok', declined: 'danger' };
 
@@ -323,13 +324,14 @@ export function ApplicantRow({
         </td>
 
         <td className={cn('px-3 py-4', COL.email)}>
-          <a
-            href={`mailto:${applicant.email}`}
-            title={applicant.email}
-            className="block truncate text-[0.86rem] text-muted underline-offset-2 hover:text-violet-deep hover:underline"
-          >
-            {applicant.email}
-          </a>
+          <EmailLink
+            applicantId={applicant.id}
+            name={applicant.fullName}
+            email={applicant.email}
+            // Reload the open record, so its email history shows what was just sent.
+            onSent={() => setDetail(null)}
+            className="block truncate text-[0.86rem] text-muted"
+          />
         </td>
 
         <td className={cn('px-3 py-4', COL.score)}>
@@ -678,7 +680,9 @@ export function ApplicantRow({
                       className="flex flex-wrap items-baseline gap-x-2 text-[0.84rem]"
                     >
                       <span className="text-ink">
-                        {EMAIL_LABEL[email.template] ?? email.template}
+                        {email.template === 'recruit.manager.message'
+                          ? `“${email.subject}” — from ${email.sent_by ?? 'a manager'}`
+                          : EMAIL_LABEL[email.template] ?? email.template}
                       </span>
                       <span className={cn('text-[0.8rem]', DELIVERY_TEXT[state.tone])}>
                         · {state.text}

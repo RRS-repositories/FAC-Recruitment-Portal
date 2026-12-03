@@ -5,6 +5,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { OnboardingDetail } from '@/features/dashboard/OnboardingDetail';
 import { Pill, RoleLine } from '@/features/dashboard/onboardingUi';
 import { adminOnboarding } from '@/lib/api';
+import { EmailLink } from '@/features/email/compose';
 import { formatDate } from '@/lib/format';
 import { usePageMeta } from '@/hooks/usePageMeta';
 import { cn } from '@/lib/cn';
@@ -276,13 +277,12 @@ export function OnboardingPage() {
                         <RoleLine apiKey={row.role} className="mt-0.5" />
                       </td>
                       <td className="px-4 py-3.5 text-[0.84rem]">
-                        <a
-                          href={`mailto:${row.email}`}
-                          onClick={(event) => event.stopPropagation()}
-                          className="whitespace-nowrap text-body hover:text-violet-deep hover:underline"
-                        >
-                          {row.email}
-                        </a>
+                        <EmailLink
+                          applicantId={row.applicant_id}
+                          name={row.full_name}
+                          email={row.email}
+                          className="whitespace-nowrap text-body"
+                        />
                       </td>
                       <td className="whitespace-nowrap px-4 py-3.5 text-[0.86rem] text-body">
                         {row.decided_at ? formatDate(row.decided_at) : '—'}

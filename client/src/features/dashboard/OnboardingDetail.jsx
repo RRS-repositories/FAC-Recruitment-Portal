@@ -12,6 +12,7 @@ import {
 import { formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/cn';
 import { RoleLine, StagePill } from './onboardingUi';
+import { EmailLink } from '@/features/email/compose';
 
 /**
  * One candidate's onboarding record, and the two decisions a manager makes
@@ -226,12 +227,15 @@ export function OnboardingDetail({ id, onClose, onChanged }) {
               {record.fullName}
             </h2>
             <RoleLine apiKey={record.role} full className="mt-1 text-[0.86rem]" />
-            <a
-              href={`mailto:${record.email}`}
-              className="mt-1 block break-all text-[0.86rem] text-body hover:text-violet-deep hover:underline"
-            >
-              {record.email}
-            </a>
+            {/* The panel closes first: it keeps focus inside itself, and the
+                compose window needs the keyboard. */}
+            <EmailLink
+              applicantId={record.applicantId}
+              name={record.fullName}
+              email={record.email}
+              before={onClose}
+              className="mt-1 block break-all text-[0.86rem] text-body"
+            />
             <div className="mt-3">
               <StagePill stage={record.stage} />
             </div>
