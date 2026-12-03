@@ -110,6 +110,9 @@ export function OnboardingDetail({ id, onClose, onChanged }) {
   const [actionError, setActionError] = useState('');
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState('');
+  // What the contract section offers ('approve_and_send', 'send', 'hire' or
+  // null), once it has loaded; undefined until then.
+  const [contractNext, setContractNext] = useState(undefined);
 
   const errorRef = useRef(null);
   const titleId = 'onboarding-detail-title';
@@ -187,11 +190,18 @@ export function OnboardingDetail({ id, onClose, onChanged }) {
     }
   };
 
-  const canDecide = record?.stage === 'documents_submitted';
+  // With documents in and a contract for the role, the contract section holds
+  // the decision ("Approve & send contract" beside "Request resubmission"), so
+  // neither button is repeated here. Until it has said, neither shows -- no
+  // "Approve documents" that flickers away. A role without a contract, or a
+  // section that failed to load (null), keeps "Approve documents" here.
+  const submitted = record?.stage === 'documents_submitted';
+  const contractDecides = submitted && contractNext !== null;
+  const canDecide = submitted && !contractDecides;
   // Asking again is also allowed at `selected` — a candidate whose link went
   // to the wrong address has submitted nothing, and that is exactly when a
   // fresh link is needed most.
-  const canAskAgain = record?.stage === 'documents_submitted' || record?.stage === 'selected';
+  const canAskAgain = (submitted && !contractDecides) || record?.stage === 'selected';
 
   return (
     <Modal titleId={titleId} onClose={onClose} side>
@@ -340,7 +350,14 @@ export function OnboardingDetail({ id, onClose, onChanged }) {
           </section>
 
           {/* ── The contract: send, track, mark hired. features/contracts. ── */}
-          <OnboardingContractPanel record={record} onChanged={async () => { await load(); onChanged?.(); }} />
+          <OnboardingContractPanel
+            record={record}
+            onChanged={async () => { await load(); onChanged?.(); }}
+            onNext={setContractNext}
+            asking={asking}
+            busy={Boolean(busy)}
+            onRequestResubmit={() => setAsking(true)}
+          />
 
           {actionError ? (
             <p
