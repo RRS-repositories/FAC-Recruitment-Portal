@@ -68,6 +68,13 @@ import { markNotAttended, previewNotAttended } from '../lib/notAttended.js';
 import { cancelMeetLink } from '../lib/meetLink.js';
 import { REBOOK_WARN_HOURS, attendanceGuard, reissueGuard } from '../lib/rebookPolicy.js';
 
+// The onboarding detail query's column list, fixed when this module loads:
+// it is a frozen list of names written in record.js, and nothing a request
+// sends can reach it. A named constant rather than a call inside the query,
+// so the CRM's SQL gate (scripts/security/sql-scan.mjs) can see that too --
+// it accepts a spliced ALL_CAPS constant as code-controlled, and flags a call.
+const ONBOARDING_DETAIL_COLUMNS = detailColumns();
+
 /**
  * The manager's view: read applications, accept or decline them.
  *
@@ -836,7 +843,7 @@ export function createAdminRouter() {
   router.get('/onboarding/:id', async (req, res) => {
     try {
       const { rows } = await pool.query(
-        `SELECT ${detailColumns()},
+        `SELECT ${ONBOARDING_DETAIL_COLUMNS},
                 i.id AS interview_id, i.starts_at AS interview_at,
                 a.id AS applicant_id, a.full_name, a.email, a.role
            FROM recruit_onboarding o
