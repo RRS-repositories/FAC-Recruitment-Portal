@@ -13,6 +13,7 @@ import { formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/cn';
 import { RoleLine, StagePill } from './onboardingUi';
 import { EmailLink } from '@/features/email/compose';
+import { OnboardingContractPanel } from '@/features/contracts/OnboardingContractPanel';
 
 /**
  * One candidate's onboarding record, and the two decisions a manager makes
@@ -99,13 +100,6 @@ function SectionTitle({ children }) {
     <h3 className="mb-3 text-[0.8rem] font-bold uppercase tracking-[0.05em] text-ink">{children}</h3>
   );
 }
-
-/** What the Contract section says, until contracts are built. */
-const CONTRACT_STATUS = {
-  contract_sent: 'Sent',
-  contract_signed: 'Signed',
-  hired: 'Signed',
-};
 
 export function OnboardingDetail({ id, onClose, onChanged }) {
   const [record, setRecord] = useState(null);
@@ -345,10 +339,8 @@ export function OnboardingDetail({ id, onClose, onChanged }) {
             )}
           </section>
 
-          <section className="mt-6">
-            <SectionTitle>Contract</SectionTitle>
-            <Row label="Status">{CONTRACT_STATUS[record.stage] ?? 'Not sent'}</Row>
-          </section>
+          {/* ── The contract: send, track, mark hired. features/contracts. ── */}
+          <OnboardingContractPanel record={record} onChanged={async () => { await load(); onChanged?.(); }} />
 
           {actionError ? (
             <p
