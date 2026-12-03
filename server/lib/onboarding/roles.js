@@ -53,19 +53,39 @@ const ID_DOCUMENT = Object.freeze({
  * One bank field.
  *
  * `encrypted` decides whether the value is stored as ciphertext. The account
- * number and branch/IFSC code are; the holder's name and the bank's name are
- * not, because they are needed to identify the record at a glance and are not
- * what a thief wants. `max` is checked server-side; `digits` means the value
- * is numeric and whitespace in it is insignificant.
+ * number and branch/IFSC code are; the holder's name, the bank's name and the
+ * account type are not, because they are needed to identify the record at a
+ * glance and are not what a thief wants. `max` is checked server-side;
+ * `digits` means the value is numeric and whitespace in it is insignificant.
+ *
+ * `options` makes it a choice rather than free text: the form renders a
+ * select, and the server accepts only one of the listed values — anything
+ * else counts as not answered.
  */
-const field = (name, label, { max, encrypted = false, digits = false, hint = null } = {}) =>
-  Object.freeze({ name, label, max, encrypted, digits, hint });
+const field = (name, label, { max, encrypted = false, digits = false, hint = null, options = null } = {}) =>
+  Object.freeze({ name, label, max, encrypted, digits, hint, options });
+
+/** A list of choices: the stored value and the words shown for it. */
+const choices = (...pairs) =>
+  Object.freeze(pairs.map(([value, label]) => Object.freeze({ value, label })));
 
 const HOLDER = field('bankHolderName', 'Account holder name', {
   max: FIELD_LIMITS.fullName ?? 120,
   hint: 'Exactly as it appears on the account.',
 });
 const BANK_NAME = field('bankName', 'Bank name', { max: 120 });
+// Asked by the signed-off design (onboarding-submit.html), plus "Other" for
+// an account that is none of the three. Stored as the value, shown as the
+// label. Not encrypted, like the bank's name: it says nothing a thief wants.
+const ACCOUNT_TYPE = field('bankAccountType', 'Account type', {
+  max: 20,
+  options: choices(
+    ['savings', 'Savings'],
+    ['current', 'Current / Cheque'],
+    ['transmission', 'Transmission'],
+    ['other', 'Other'],
+  ),
+});
 const ACCOUNT = field('bankAccountNumber', 'Account number', {
   max: 34, // an IBAN is 34 at most, which is the longest thing this ever holds
   encrypted: true,
@@ -88,6 +108,7 @@ export const ONBOARDING_ROLES = Object.freeze({
     bankFields: Object.freeze([
       HOLDER,
       BANK_NAME,
+      ACCOUNT_TYPE,
       ACCOUNT,
       field('bankBranchCode', 'Branch code', {
         max: 20,
@@ -154,8 +175,14 @@ export function publicOnboardingConfig(apiKey) {
       accept: Object.keys(config.idDocument.accept),
       kinds: config.idDocument.kinds,
     },
-    // `encrypted`, `digits` and `max` are server concerns; the form needs the
-    // label, the hint and the length it may type.
-    bankFields: config.bankFields.map(({ name, label, max, hint }) => ({ name, label, max, hint })),
+    // `encrypted` and `digits` are server concerns; the form needs the label,
+    // the hint, the length it may type, and the choices when there are some.
+    bankFields: config.bankFields.map(({ name, label, max, hint, options }) => ({
+      name,
+      label,
+      max,
+      hint,
+      options,
+    })),
   };
 }

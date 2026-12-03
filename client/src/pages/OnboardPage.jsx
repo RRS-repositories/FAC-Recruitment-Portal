@@ -4,7 +4,7 @@ import { AppShell } from '@/components/layout/AppShell';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Icon } from '@/components/ui/Icon';
-import { Field, TextInput } from '@/components/ui/Field';
+import { Field, Select, TextInput } from '@/components/ui/Field';
 import { Turnstile, captchaConfigured } from '@/components/ui/Turnstile';
 import { fetchOnboarding, submitOnboarding } from '@/lib/api';
 import { readIntoMemory } from '@/features/role-page/readIntoMemory';
@@ -510,18 +510,36 @@ export function OnboardPage() {
                   required
                   error={invalid.includes(f.name) ? 'Please complete this field.' : ''}
                 >
-                  {(props) => (
-                    <TextInput
-                      {...props}
-                      name={f.name}
-                      value={values[f.name] ?? ''}
-                      maxLength={f.max}
-                      disabled={submitting}
-                      autoComplete="off"
-                      error={invalid.includes(f.name)}
-                      onChange={(event) => set(f.name, event.target.value)}
-                    />
-                  )}
+                  {(props) =>
+                    f.options ? (
+                      <Select
+                        {...props}
+                        name={f.name}
+                        value={values[f.name] ?? ''}
+                        disabled={submitting}
+                        error={invalid.includes(f.name)}
+                        onChange={(event) => set(f.name, event.target.value)}
+                      >
+                        <option value="">Select {f.label.toLowerCase()}</option>
+                        {f.options.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </Select>
+                    ) : (
+                      <TextInput
+                        {...props}
+                        name={f.name}
+                        value={values[f.name] ?? ''}
+                        maxLength={f.max}
+                        disabled={submitting}
+                        autoComplete="off"
+                        error={invalid.includes(f.name)}
+                        onChange={(event) => set(f.name, event.target.value)}
+                      />
+                    )
+                  }
                 </Field>
               ))}
             </div>

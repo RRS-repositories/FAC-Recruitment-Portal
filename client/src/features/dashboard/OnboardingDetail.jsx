@@ -66,7 +66,14 @@ function BankField({ field }) {
       ) : field.value ? (
         /* Selectable and monospaced: this gets copied into a banking screen,
            and a digit misread there is a wrong payment to a real person. */
-        <span className="select-all text-right font-mono text-[0.92rem] font-semibold text-ink">
+        <span
+          className={cn(
+            'select-all text-right text-[0.9rem] font-semibold text-ink',
+            // Numbers in a fixed-width face, where a misread digit costs a
+            // payment; names and the account type in the ordinary one.
+            /^[\d\s-]+$/.test(field.value) && 'font-mono tabular',
+          )}
+        >
           {field.value}
         </span>
       ) : (

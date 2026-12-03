@@ -993,7 +993,7 @@ registerTemplate({
     const ID_LINE =
       '1. Proof of identity — a clear photo or scan of your passport, national ID card, or driving licence.';
     const BANK_LINE =
-      '2. Bank details — your account holder name, bank name, account number and branch code, so we can set up your salary payment.';
+      '2. Bank details — your account holder name, bank name, account type, account number and branch code, so we can set up your salary payment.';
     const DEADLINE = `The link is valid for ${days} days. If it expires before you have used it, reply to this email and we will send a new one.`;
     const NEXT_1 = '1. Submit your ID and bank details using the secure link above.';
     const NEXT_2 = '2. Our team will review your documents within 48 hours.';

@@ -41,7 +41,13 @@ test('an unknown role is answered, not thrown at', () => {
 
 test("Sales asks for a branch code, which is why the fields are per role", () => {
   const names = bankFieldsFor('sa_sales').map((f) => f.name);
-  assert.deepEqual(names, ['bankHolderName', 'bankName', 'bankAccountNumber', 'bankBranchCode']);
+  assert.deepEqual(names, [
+    'bankHolderName',
+    'bankName',
+    'bankAccountType',
+    'bankAccountNumber',
+    'bankBranchCode',
+  ]);
   // The label a South African hire reads. An Indian hire would read "IFSC
   // code" -- which is the whole reason this is data and not a shared constant.
   assert.equal(bankFieldsFor('sa_sales').at(-1).label, 'Branch code');
@@ -50,10 +56,25 @@ test("Sales asks for a branch code, which is why the fields are per role", () =>
 test('the account number and branch code are encrypted; the names are not', () => {
   const encrypted = encryptedBankFields('sa_sales').map((f) => f.name);
   assert.deepEqual(encrypted, ['bankAccountNumber', 'bankBranchCode']);
-  // The holder and bank names stay readable: they identify the record at a
-  // glance and are not what a thief is after.
+  // The holder and bank names, and the account type, stay readable: they
+  // identify the record at a glance and are not what a thief is after.
   const plain = bankFieldsFor('sa_sales').filter((f) => !f.encrypted).map((f) => f.name);
-  assert.deepEqual(plain, ['bankHolderName', 'bankName']);
+  assert.deepEqual(plain, ['bankHolderName', 'bankName', 'bankAccountType']);
+});
+
+test("the account type is a choice of the design's three, plus Other", () => {
+  const type = bankFieldsFor('sa_sales').find((f) => f.name === 'bankAccountType');
+  assert.deepEqual(
+    type.options.map((o) => [o.value, o.label]),
+    [
+      ['savings', 'Savings'],
+      ['current', 'Current / Cheque'],
+      ['transmission', 'Transmission'],
+      ['other', 'Other'],
+    ],
+  );
+  // Every stored value fits the length the server enforces.
+  for (const o of type.options) assert.ok(o.value.length <= type.max, o.value);
 });
 
 test('every field declares a length the server can enforce', () => {
@@ -92,7 +113,7 @@ test('the public config carries labels and limits, never storage details', () =>
   assert.ok(config.idDocument.maxBytes > 0);
 
   for (const f of config.bankFields) {
-    assert.deepEqual(Object.keys(f), ['name', 'label', 'max', 'hint']);
+    assert.deepEqual(Object.keys(f), ['name', 'label', 'max', 'hint', 'options']);
     // `encrypted` and `digits` are the server's business. A form that knew
     // which fields were encrypted would be telling an attacker where to look.
     assert.equal('encrypted' in f, false);
