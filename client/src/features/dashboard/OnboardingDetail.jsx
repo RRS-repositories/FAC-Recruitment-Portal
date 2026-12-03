@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
 import { Icon } from '@/components/ui/Icon';
 import { TextArea } from '@/components/ui/Field';
 import {
@@ -12,18 +11,22 @@ import {
 } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/cn';
+import { RoleLine, StagePill } from './onboardingUi';
 
 /**
  * One candidate's onboarding record, and the two decisions a manager makes
  * about it: these documents are good, or send them back.
  *
- * ── Why this is a dialog and not a row that expands ────────────────────────
+ * ── Why this is a side panel and not a row that expands ────────────────────
  *
  * This is the only request in the portal that returns somebody's bank
  * details, and the server logs every one of them. Opening it should feel like
  * opening something — a deliberate act with a clear way out — rather than a
- * panel that unfolds under the cursor on the way to somewhere else. The
- * pipeline list carries none of these columns at all.
+ * section that unfolds under the cursor on the way to somewhere else. It is a
+ * dialog in every respect that matters (focus kept inside, Escape closes);
+ * drawn down the right-hand edge, as the signed-off design has it, so the
+ * list stays in view behind it. The pipeline list carries none of these
+ * columns at all.
  *
  * ── Shown in full, not masked ──────────────────────────────────────────────
  *
@@ -41,26 +44,6 @@ import { cn } from '@/lib/cn';
  * never look the same.
  */
 
-const STAGE_LABEL = {
-  selected: 'Selected',
-  documents_submitted: 'Documents in',
-  documents_approved: 'Documents approved',
-  contract_sent: 'Contract sent',
-  contract_signed: 'Contract signed',
-  hired: 'Hired',
-  not_selected: 'Not selected',
-};
-
-const STAGE_TONE = {
-  selected: 'ok',
-  documents_submitted: 'info',
-  documents_approved: 'info',
-  contract_sent: 'brand',
-  contract_signed: 'brand',
-  hired: 'ok',
-  not_selected: 'danger',
-};
-
 const KB = (bytes) => `${Math.max(1, Math.round((bytes ?? 0) / 1024))} KB`;
 
 const FIELD_PROBLEM = {
@@ -73,23 +56,21 @@ function BankField({ field }) {
   const problem = field.error ? FIELD_PROBLEM[field.error] ?? 'Cannot be read.' : null;
 
   return (
-    <div className="border-b border-line py-3 last:border-0">
-      <span className="block text-[0.74rem] font-semibold uppercase tracking-[0.06em] text-muted">
-        {field.label}
-      </span>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-lav px-4 py-3 last:border-0">
+      <span className="text-[0.84rem] font-medium text-muted">{field.label}</span>
       {problem ? (
-        <span className="mt-1 flex items-start gap-1.5 text-[0.86rem] font-medium text-danger">
+        <span className="flex items-start gap-1.5 text-[0.84rem] font-medium text-danger">
           <Icon name="alert" size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
           {problem}
         </span>
       ) : field.value ? (
         /* Selectable and monospaced: this gets copied into a banking screen,
            and a digit misread there is a wrong payment to a real person. */
-        <span className="mt-1 block select-all font-mono text-[0.95rem] font-semibold text-ink">
+        <span className="select-all text-right font-mono text-[0.92rem] font-semibold text-ink">
           {field.value}
         </span>
       ) : (
-        <span className="mt-1 block text-[0.86rem] text-muted">Not given</span>
+        <span className="text-[0.84rem] text-muted">Not given</span>
       )}
     </div>
   );
@@ -97,14 +78,26 @@ function BankField({ field }) {
 
 function Row({ label, children }) {
   return (
-    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-1.5">
-      <span className="min-w-[8.5rem] text-[0.78rem] font-semibold uppercase tracking-[0.06em] text-muted">
-        {label}
-      </span>
-      <span className="text-[0.88rem] text-body">{children}</span>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-line py-2.5 last:border-0">
+      <span className="text-[0.84rem] font-medium text-muted">{label}</span>
+      <span className="text-right text-[0.86rem] font-semibold text-ink">{children}</span>
     </div>
   );
 }
+
+/** A section heading, as the design sets them: small, bold, upper case. */
+function SectionTitle({ children }) {
+  return (
+    <h3 className="mb-3 text-[0.8rem] font-bold uppercase tracking-[0.05em] text-ink">{children}</h3>
+  );
+}
+
+/** What the Contract section says, until contracts are built. */
+const CONTRACT_STATUS = {
+  contract_sent: 'Sent',
+  contract_signed: 'Signed',
+  hired: 'Signed',
+};
 
 export function OnboardingDetail({ id, onClose, onChanged }) {
   const [record, setRecord] = useState(null);
@@ -199,7 +192,15 @@ export function OnboardingDetail({ id, onClose, onChanged }) {
   const canAskAgain = record?.stage === 'documents_submitted' || record?.stage === 'selected';
 
   return (
-    <Modal titleId={titleId} onClose={onClose} className="max-w-[40rem]">
+    <Modal titleId={titleId} onClose={onClose} side>
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="Close"
+        className="absolute right-4 top-4 grid h-9 w-9 place-items-center rounded-control border-[1.5px] border-line bg-white text-muted transition-colors hover:bg-lav-soft hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet"
+      >
+        <Icon name="close" size={18} aria-hidden="true" />
+      </button>
       {loading && !record ? (
         <p className="px-2 py-10 text-center text-[0.9rem] text-muted">Loading…</p>
       ) : error ? (
@@ -213,19 +214,24 @@ export function OnboardingDetail({ id, onClose, onChanged }) {
         </div>
       ) : (
         <>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h2 id={titleId} className="text-[1.15rem] font-extrabold text-ink">
-                {record.fullName}
-              </h2>
-              <p className="mt-0.5 break-words text-[0.85rem] text-muted">{record.email}</p>
+          <header className="mb-6 pr-12">
+            <h2 id={titleId} className="text-[1.4rem] font-extrabold tracking-tight text-ink">
+              {record.fullName}
+            </h2>
+            <RoleLine apiKey={record.role} full className="mt-1 text-[0.86rem]" />
+            <a
+              href={`mailto:${record.email}`}
+              className="mt-1 block break-all text-[0.86rem] text-body hover:text-violet-deep hover:underline"
+            >
+              {record.email}
+            </a>
+            <div className="mt-3">
+              <StagePill stage={record.stage} />
             </div>
-            <Badge tone={STAGE_TONE[record.stage] ?? 'quiet'}>
-              {STAGE_LABEL[record.stage] ?? record.stage}
-            </Badge>
-          </div>
+          </header>
 
-          <div className="mt-4 border-t border-line pt-3">
+          <section>
+            <SectionTitle>Timeline</SectionTitle>
             <Row label="Interview">
               {record.interviewAt ? formatDateTime(record.interviewAt) : '—'}
             </Row>
@@ -243,13 +249,13 @@ export function OnboardingDetail({ id, onClose, onChanged }) {
             {!record.documentsSubmittedAt && record.docLinkExpiresAt ? (
               <Row label="Link expires">{formatDateTime(record.docLinkExpiresAt)}</Row>
             ) : null}
-          </div>
+          </section>
 
           {/* Asked for again, and still waiting. Shown because the manager
               reading this needs to know a request is already outstanding —
               otherwise they ask twice and the candidate gets two links. */}
           {record.resubmitRequestedAt && !record.documentsSubmittedAt ? (
-            <div className="mt-4 rounded-panel border-l-4 border-amber-400 bg-amber-50 px-4 py-3">
+            <div className="mt-5 rounded-panel border-l-4 border-amber-400 bg-amber-50 px-4 py-3">
               <p className="text-[0.78rem] font-bold uppercase tracking-[0.06em] text-amber-700">
                 Asked again {formatDateTime(record.resubmitRequestedAt)}
               </p>
@@ -265,7 +271,7 @@ export function OnboardingDetail({ id, onClose, onChanged }) {
               candidate never sent anything — about data we did receive and
               then deliberately deleted. */}
           {record.documentsDeletedAt ? (
-            <div className="mt-4 rounded-panel border-l-4 border-slate-400 bg-slate-50 px-4 py-3">
+            <div className="mt-5 rounded-panel border-l-4 border-slate-400 bg-slate-50 px-4 py-3">
               <p className="text-[0.78rem] font-bold uppercase tracking-[0.06em] text-muted">
                 Documents deleted {formatDateTime(record.documentsDeletedAt)}
               </p>
@@ -277,33 +283,33 @@ export function OnboardingDetail({ id, onClose, onChanged }) {
           ) : null}
 
           {/* ── The ID document ── */}
-          <section className="mt-5">
-            <h3 className="text-[0.95rem] font-bold text-ink">Proof of identity</h3>
+          <section className="mt-6">
+            <SectionTitle>ID document</SectionTitle>
             {record.documentsDeletedAt ? (
-              <p className="mt-2 text-[0.88rem] text-muted">Deleted under the retention policy.</p>
+              <p className="text-[0.88rem] text-muted">Deleted under the retention policy.</p>
             ) : record.idDocument ? (
-              <div className="mt-2 flex flex-wrap items-center gap-3 rounded-panel bg-lav px-4 py-3">
-                <Icon name="file" size={18} aria-hidden="true" />
-                <span className="text-[0.88rem] font-semibold text-ink">
-                  {record.idDocument.mime}
-                </span>
-                <span className="text-[0.84rem] text-muted tabular">
-                  {KB(record.idDocument.bytes)}
-                </span>
+              <>
+                {/* Described, not previewed: showing the image would mean
+                    fetching it every time the panel opens, and every fetch
+                    is recorded as a download of somebody's ID. */}
+                <div className="flex items-center justify-center gap-3 rounded-panel border-[1.5px] border-line bg-lav px-4 py-8 text-violet-deep">
+                  <Icon name="file" size={32} aria-hidden="true" className="opacity-60" />
+                  <span>
+                    <span className="block text-[0.9rem] font-semibold">{record.idDocument.mime}</span>
+                    <span className="block text-[0.8rem] tabular opacity-80">{KB(record.idDocument.bytes)}</span>
+                  </span>
+                </div>
                 <Button
-                  variant="secondary"
                   size="sm"
                   onClick={download}
                   disabled={busy === 'download'}
-                  className="ml-auto"
+                  className="mt-3"
                 >
-                  {busy === 'download' ? 'Fetching…' : 'Download'}
+                  {busy === 'download' ? 'Fetching…' : 'Download ID'}
                 </Button>
-              </div>
+              </>
             ) : (
-              <p className="mt-2 text-[0.88rem] text-muted">
-                Nothing submitted yet.
-              </p>
+              <p className="text-[0.88rem] text-muted">Nothing submitted yet.</p>
             )}
             {record.idDocument ? (
               <p className="mt-2 text-[0.78rem] leading-relaxed text-muted">
@@ -313,21 +319,24 @@ export function OnboardingDetail({ id, onClose, onChanged }) {
           </section>
 
           {/* ── Bank details ── */}
-          <section className="mt-5">
-            <h3 className="text-[0.95rem] font-bold text-ink">Where the salary goes</h3>
+          <section className="mt-6">
+            <SectionTitle>Bank details</SectionTitle>
             {record.documentsDeletedAt ? (
-              <p className="mt-2 text-[0.88rem] text-muted">Deleted under the retention policy.</p>
+              <p className="text-[0.88rem] text-muted">Deleted under the retention policy.</p>
             ) : record.bank?.length ? (
-              <div className="mt-1">
+              <div className="overflow-hidden rounded-panel border border-lav bg-lav-soft">
                 {record.bank.map((field) => (
                   <BankField key={field.name} field={field} />
                 ))}
               </div>
             ) : (
-              <p className="mt-2 text-[0.88rem] text-muted">
-                This role does not collect bank details.
-              </p>
+              <p className="text-[0.88rem] text-muted">This role does not collect bank details.</p>
             )}
+          </section>
+
+          <section className="mt-6">
+            <SectionTitle>Contract</SectionTitle>
+            <Row label="Status">{CONTRACT_STATUS[record.stage] ?? 'Not sent'}</Row>
           </section>
 
           {actionError ? (
@@ -374,32 +383,41 @@ export function OnboardingDetail({ id, onClose, onChanged }) {
                 >
                   Cancel
                 </Button>
-                <Button onClick={requestAgain} disabled={!reason.trim() || busy === 'resubmit'}>
+                <Button
+                  variant="caution"
+                  onClick={requestAgain}
+                  disabled={!reason.trim() || busy === 'resubmit'}
+                >
                   {busy === 'resubmit' ? 'Sending…' : 'Send the request'}
                 </Button>
               </div>
             </div>
           ) : (
-            <div
-              className={cn(
-                'mt-5 flex flex-wrap justify-end gap-2',
-                (canDecide || canAskAgain) && 'border-t border-line pt-4',
-              )}
-            >
-              <Button variant="secondary" onClick={onClose}>
-                Close
-              </Button>
-              {canAskAgain ? (
-                <Button variant="secondary" onClick={() => setAsking(true)} disabled={Boolean(busy)}>
-                  Ask again
-                </Button>
-              ) : null}
-              {canDecide ? (
-                <Button onClick={approve} disabled={busy === 'approve'}>
-                  {busy === 'approve' ? 'Approving…' : 'Approve documents'}
-                </Button>
-              ) : null}
-            </div>
+            (canDecide || canAskAgain) ? (
+              <div className="mt-6 flex flex-wrap gap-2.5 border-t border-line pt-5">
+                {canDecide ? (
+                  <Button
+                    variant="success"
+                    onClick={approve}
+                    disabled={busy === 'approve'}
+                    className="flex-1"
+                  >
+                    <Icon name="check" size={16} aria-hidden="true" />
+                    {busy === 'approve' ? 'Approving…' : 'Approve documents'}
+                  </Button>
+                ) : null}
+                {canAskAgain ? (
+                  <Button
+                    variant="caution"
+                    onClick={() => setAsking(true)}
+                    disabled={Boolean(busy)}
+                    className={cn(!canDecide && 'flex-1')}
+                  >
+                    Request resubmission
+                  </Button>
+                ) : null}
+              </div>
+            ) : null
           )}
         </>
       )}

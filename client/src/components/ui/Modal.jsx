@@ -17,8 +17,13 @@ import { cn } from '@/lib/cn';
  * `dismissable` is false for a dialog whose content cannot be recovered once
  * it is gone. The booking link is shown exactly once: a stray Escape or a
  * misplaced click should not be able to lose it.
+ *
+ * `side` draws it as a panel down the right-hand edge instead of a card in the
+ * middle — for a record a manager reads while the list it came from stays in
+ * view. Everything above (focus in, Tab kept inside, Escape, focus back) is
+ * the same code either way; only the frame differs.
  */
-export function Modal({ titleId, onClose, dismissable = true, className, children }) {
+export function Modal({ titleId, onClose, dismissable = true, side = false, className, children }) {
   const panel = useRef(null);
   const returnFocusTo = useRef(null);
 
@@ -120,17 +125,47 @@ export function Modal({ titleId, onClose, dismissable = true, className, childre
     };
   }, []);
 
+  const onBackdrop = (event) => {
+    // Only a click on the backdrop itself, not one that started inside the
+    // panel and drifted out while selecting text.
+    if (dismissable && event.target === event.currentTarget) onClose?.();
+  };
+
+  if (side) {
+    return (
+      <div
+        className="fixed inset-0 z-50 flex justify-end bg-ink/50 animate-fade-in motion-reduce:animate-none"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onMouseDown={onBackdrop}
+      >
+        {/* A plain element rather than Card: Card's rounded corners and
+            padding are the wrong frame for an edge-to-edge panel, and `cn`
+            does not resolve conflicting utilities, so overriding them would
+            depend on stylesheet order. */}
+        <div
+          ref={panel}
+          tabIndex={-1}
+          className={cn(
+            'h-full w-full max-w-[560px] overflow-y-auto bg-white p-6 shadow-[-8px_0_40px_rgba(18,16,43,0.18)] outline-none animate-panel-in motion-reduce:animate-none sm:p-7',
+            className,
+          )}
+          onMouseDown={(event) => event.stopPropagation()}
+        >
+          {children}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/50 p-5 animate-fade-in motion-reduce:animate-none"
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
-      onMouseDown={(event) => {
-        // Only a click on the backdrop itself, not one that started inside the
-        // panel and drifted out while selecting text.
-        if (dismissable && event.target === event.currentTarget) onClose?.();
-      }}
+      onMouseDown={onBackdrop}
     >
       <Card
         ref={panel}

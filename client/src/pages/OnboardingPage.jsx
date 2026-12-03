@@ -1,22 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AdminShell } from '@/components/layout/AdminShell';
-import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { Icon } from '@/components/ui/Icon';
 import { OnboardingDetail } from '@/features/dashboard/OnboardingDetail';
+import { Pill, RoleLine } from '@/features/dashboard/onboardingUi';
 import { adminOnboarding } from '@/lib/api';
-import { formatDateTime } from '@/lib/format';
+import { formatDate } from '@/lib/format';
 import { usePageMeta } from '@/hooks/usePageMeta';
-import { ROLES } from '@/data/roles';
 import { cn } from '@/lib/cn';
 
 /**
  * The onboarding pipeline — everyone who got past the interview.
  *
- * Every stage is drawn, counted and filterable, including the ones at zero: a
- * card that disappears when its count is nil makes the row jump about and
- * hides the fact that nobody is at that step.
+ * Laid out to the signed-off design (Tasks Files/manager-onboarding.html):
+ * six totals, a row of filters with counts, one table, and the record opening
+ * in a panel down the right-hand edge so the list stays in view behind it.
  *
  * ── What can be done from here ─────────────────────────────────────────────
  *
@@ -25,64 +23,99 @@ import { cn } from '@/lib/cn';
  * reason. Both live in OnboardingDetail, behind a deliberate click — the list
  * itself never carries bank details or a document key.
  *
- * Sending a contract and marking somebody hired are still stages nothing can
- * reach, so there is no button for them. A button that cannot work is worse
- * than no button.
+ * Sending a contract and marking somebody hired are stages nothing can reach
+ * yet, so their columns read "—" and there is no button for them. A button
+ * that cannot work is worse than no button.
  */
 
-/** Pipeline order, matching recruit_hire_stage. */
-const STAGES = [
-  { key: 'selected', label: 'Selected', tone: 'ok' },
-  { key: 'documents_submitted', label: 'Documents in', tone: 'info' },
-  { key: 'documents_approved', label: 'Documents approved', tone: 'info' },
-  { key: 'contract_sent', label: 'Contract sent', tone: 'brand' },
-  { key: 'contract_signed', label: 'Contract signed', tone: 'brand' },
-  { key: 'hired', label: 'Hired', tone: 'ok' },
-  { key: 'not_selected', label: 'Not selected', tone: 'danger' },
+/** The six totals across the top, as the design has them. */
+const STATS = [
+  // Everyone still in the pipeline: every stage except Not selected.
+  { key: 'pipeline', label: 'Selected', tone: 'violet' },
+  { key: 'selected', label: 'Awaiting docs', tone: 'warn' },
+  { key: 'documents_submitted', label: 'Docs submitted', tone: 'info' },
+  { key: 'contract_sent', label: 'Contract sent', tone: 'violet' },
+  { key: 'contract_signed', label: 'Contract signed', tone: 'ok' },
+  { key: 'hired', label: 'Hired', tone: 'ink' },
 ];
 
-const STAGE_LABEL = Object.fromEntries(STAGES.map((s) => [s.key, s.label]));
-const STAGE_TONE = Object.fromEntries(STAGES.map((s) => [s.key, s.tone]));
+/**
+ * The filters. The design's six, plus the two stages it did not draw but that
+ * hold real people today — Docs approved, and Not selected — so nobody who was
+ * reachable on this screen before becomes unreachable now.
+ */
+const TABS = [
+  { key: 'all', label: 'All' },
+  { key: 'selected', label: 'Awaiting docs' },
+  { key: 'documents_submitted', label: 'Docs submitted' },
+  { key: 'documents_approved', label: 'Docs approved' },
+  { key: 'contract_sent', label: 'Contract sent' },
+  { key: 'contract_signed', label: 'Contract signed' },
+  { key: 'hired', label: 'Hired' },
+  { key: 'not_selected', label: 'Not selected' },
+];
+
+const PIPELINE = [
+  'selected',
+  'documents_submitted',
+  'documents_approved',
+  'contract_sent',
+  'contract_signed',
+  'hired',
+];
 
 const STAT_TONES = {
-  default: 'text-ink',
-  ok: 'text-ok',
+  violet: 'text-violet',
   warn: 'text-warn',
-  danger: 'text-danger',
-  brand: 'text-violet-deep',
+  info: 'text-info',
+  ok: 'text-ok',
+  ink: 'text-ink',
 };
 
-function Stat({ label, value, tone = 'default', onClick, active }) {
-  const Tag = onClick ? 'button' : 'div';
-  return (
-    <Tag
-      type={onClick ? 'button' : undefined}
-      onClick={onClick}
-      className={cn(
-        'rounded-[14px] bg-white px-5 py-[22px] text-left shadow-stat',
-        onClick && 'transition-shadow hover:shadow-lift focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet',
-        active && 'ring-2 ring-violet',
-      )}
-      aria-pressed={onClick ? active : undefined}
-    >
-      <span className="block text-[0.8rem] font-medium text-muted">{label}</span>
-      <b className={cn('mt-2 block text-[1.7rem] font-black leading-none tabular', STAT_TONES[tone])}>
-        {value}
-      </b>
-    </Tag>
-  );
+/** What the Documents column says for each stage. */
+function DocumentsCell({ row }) {
+  switch (row.stage) {
+    case 'selected':
+      return <Pill kind="pending">Awaiting</Pill>;
+    case 'documents_submitted':
+      return <Pill kind="submitted">Submitted</Pill>;
+    case 'not_selected':
+      return (
+        <>
+          <Pill kind="danger">Not selected</Pill>
+          {/* The reason, where there is one. Shown here and nowhere a
+              candidate can reach — it is never emailed. */}
+          {row.not_selected_reason ? (
+            <span className="mt-1 block text-[0.78rem] text-muted">
+              {row.not_selected_note || row.not_selected_reason.replace(/_/g, ' ')}
+            </span>
+          ) : null}
+        </>
+      );
+    default:
+      // documents_approved and every stage after it.
+      return <Pill kind="approved">Approved</Pill>;
+  }
 }
 
-const roleTitle = (apiKey) =>
-  Object.values(ROLES).find((r) => r.apiKey === apiKey)?.title ?? apiKey;
+function ContractCell({ stage }) {
+  if (stage === 'contract_sent') return <Pill kind="sent">Sent</Pill>;
+  if (stage === 'contract_signed' || stage === 'hired') return <Pill kind="signed">Signed</Pill>;
+  return <span className="text-muted">—</span>;
+}
+
+// Opening a record is logged as a read of somebody's bank details, and a
+// candidate who was not selected has none to read — so their row does not
+// open. The reason is already in the row.
+const canOpen = (row) => row.stage !== 'not_selected';
 
 export function OnboardingPage() {
   const [data, setData] = useState(null);
-  const [stage, setStage] = useState(null);
+  const [tab, setTab] = useState('all');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   // The onboarding record being looked at, or null. Held as an id rather than
-  // the row, so the dialog fetches the full record itself — the row in this
+  // the row, so the panel fetches the full record itself — the row in this
   // list deliberately does not carry one.
   const [openId, setOpenId] = useState(null);
 
@@ -92,46 +125,83 @@ export function OnboardingPage() {
     setLoading(true);
     setError('');
     try {
-      setData(await adminOnboarding(stage));
+      // A single stage is filtered by the server, so a tab is right however
+      // long the pipeline gets. "All" is the pipeline — everyone selected —
+      // so Not selected is left to its own tab.
+      setData(await adminOnboarding(tab === 'all' ? null : tab));
     } catch (failure) {
       setError(failure.message);
     } finally {
       setLoading(false);
     }
-  }, [stage]);
+  }, [tab]);
 
   useEffect(() => {
     load();
   }, [load]);
 
   const counts = data?.counts ?? {};
-  const candidates = data?.candidates ?? [];
-  const total = STAGES.reduce((n, s) => n + (counts[s.key] ?? 0), 0);
+  const pipelineTotal = PIPELINE.reduce((n, key) => n + (counts[key] ?? 0), 0);
+  const countOf = (key) =>
+    key === 'all' || key === 'pipeline' ? pipelineTotal : counts[key] ?? 0;
+
+  const rows = (data?.candidates ?? []).filter(
+    (row) => tab !== 'all' || row.stage !== 'not_selected',
+  );
+  const tabLabel = TABS.find((t) => t.key === tab)?.label;
 
   return (
     <AdminShell
       current="onboarding"
       title="Onboarding"
-      subtitle="Everyone past the interview, from selected through to hired"
+      subtitle="Track selected candidates through to hire"
     >
       <section
-        className="relative z-10 mb-6 -mt-10 grid grid-cols-2 gap-3.5 px-1 md:grid-cols-4 lg:grid-cols-7"
+        className="mb-7 grid grid-cols-2 gap-3.5 sm:grid-cols-3 xl:grid-cols-6"
         aria-label="Pipeline totals"
       >
-        {STAGES.map((s) => (
-          <Stat
-            key={s.key}
-            label={s.label}
-            value={counts[s.key] ?? 0}
-            tone={s.tone}
-            active={stage === s.key}
-            // Pressing a card narrows the list to that stage, and pressing it
-            // again clears it — the cards are the filter, so there is no
-            // second control saying the same thing.
-            onClick={() => setStage(stage === s.key ? null : s.key)}
-          />
+        {STATS.map((s) => (
+          <div key={s.key} className="rounded-panel border border-line bg-white px-4 py-[18px]">
+            <span className="block text-[0.75rem] font-medium text-muted">{s.label}</span>
+            <b
+              className={cn(
+                'mt-1.5 block text-[1.75rem] font-extrabold leading-none tracking-tight tabular',
+                STAT_TONES[s.tone],
+              )}
+            >
+              {countOf(s.key)}
+            </b>
+          </div>
         ))}
       </section>
+
+      {/* The filters. Toggle buttons rather than tabs: they narrow one list,
+          they do not swap between panels. */}
+      <div className="mb-5 flex flex-wrap gap-1.5" role="group" aria-label="Filter by stage">
+        {TABS.map((t) => {
+          const on = tab === t.key;
+          return (
+            <button
+              key={t.key}
+              type="button"
+              aria-pressed={on}
+              onClick={() => setTab(t.key)}
+              className={cn(
+                'rounded-lg border-[1.5px] px-4 py-2 text-[0.8rem] font-semibold transition-colors',
+                'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet',
+                on
+                  ? 'border-ink bg-ink text-white'
+                  : 'border-line bg-white text-body hover:border-violet-soft',
+              )}
+            >
+              {t.label}
+              <span className="ml-1.5 inline-block min-w-[1.25rem] text-center font-extrabold tabular">
+                {countOf(t.key)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
 
       {error ? (
         <p role="alert" className="mb-4 rounded-panel bg-red-50 px-4 py-3 text-[0.88rem] font-semibold text-danger">
@@ -142,113 +212,136 @@ export function OnboardingPage() {
         </p>
       ) : null}
 
-      <div className="overflow-hidden rounded-panel bg-white shadow-card">
-        {stage ? (
-          <div className="flex items-center gap-2 border-b border-line px-5 py-3 text-[0.84rem] text-muted">
-            <Icon name="search" size={14} />
-            Showing <strong className="text-ink">{STAGE_LABEL[stage]}</strong> only
-            <Button variant="secondary" size="sm" onClick={() => setStage(null)} className="ml-auto">
-              Show all
-            </Button>
-          </div>
-        ) : null}
-
+      <div className="overflow-hidden rounded-panel border border-line bg-white">
         {loading && !data ? (
           <p className="px-5 py-10 text-center text-[0.88rem] text-muted">Loading…</p>
-        ) : candidates.length === 0 ? (
+        ) : rows.length === 0 ? (
           <EmptyState
             icon="briefcase"
-            title={stage ? `Nobody is at “${STAGE_LABEL[stage]}”` : 'Nobody has been selected yet'}
+            title={tab === 'all' ? 'Nobody has been selected yet' : `Nobody at “${tabLabel}”`}
             body={
-              stage
-                ? 'Clear the filter to see the rest of the pipeline.'
-                : 'When a manager marks an interview Selected or Not Selected, the candidate appears here.'
+              tab === 'all'
+                ? 'When a manager marks an interview Selected, the candidate appears here.'
+                : 'Choose All to see the rest of the pipeline.'
             }
           />
         ) : (
           /* The table scrolls inside its own container: the page body must
              never scroll sideways. */
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[46rem] border-collapse text-left">
+            <table className="w-full min-w-[60rem] border-collapse text-left">
               <thead>
-                <tr className="border-b border-line text-[0.74rem] uppercase tracking-[0.06em] text-muted">
-                  <th scope="col" className="px-5 py-3 font-semibold">Candidate</th>
-                  <th scope="col" className="px-3 py-3 font-semibold">Stage</th>
-                  <th scope="col" className="px-3 py-3 font-semibold">Decided</th>
-                  <th scope="col" className="px-3 py-3 font-semibold">By</th>
-                  <th scope="col" className="px-3 py-3 font-semibold">Interview</th>
-                  <th scope="col" className="px-5 py-3 text-right font-semibold">
-                    <span className="sr-only">Review</span>
-                  </th>
+                <tr className="border-b border-line bg-lav-soft text-[0.72rem] uppercase tracking-[0.04em] text-muted">
+                  <th scope="col" className="px-4 py-3 font-semibold">Candidate</th>
+                  <th scope="col" className="px-4 py-3 font-semibold">Email</th>
+                  <th scope="col" className="px-4 py-3 font-semibold">Selected</th>
+                  <th scope="col" className="px-4 py-3 font-semibold">Documents</th>
+                  <th scope="col" className="px-4 py-3 font-semibold">Contract</th>
+                  <th scope="col" className="px-4 py-3 font-semibold">Start date</th>
+                  <th scope="col" className="px-4 py-3 font-semibold">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {candidates.map((row) => (
-                  <tr key={row.id} className="border-b border-line last:border-0 align-top">
-                    <td className="px-5 py-4">
-                      <span className="block font-semibold text-ink">{row.full_name}</span>
-                      <span className="block text-[0.8rem] text-muted">{roleTitle(row.role)}</span>
-                    </td>
-                    <td className="px-3 py-4">
-                      <Badge tone={STAGE_TONE[row.stage] ?? 'quiet'}>
-                        {STAGE_LABEL[row.stage] ?? row.stage}
-                      </Badge>
-                      {/* The reason, where there is one. Shown here and
-                          nowhere a candidate can reach — it is never emailed. */}
-                      {row.not_selected_reason ? (
-                        <span className="mt-1 block text-[0.78rem] text-muted">
-                          {row.not_selected_note || row.not_selected_reason.replace(/_/g, ' ')}
-                        </span>
-                      ) : null}
-                    </td>
-                    <td className="px-3 py-4 text-[0.84rem] text-body">
-                      {row.decided_at ? formatDateTime(row.decided_at) : '—'}
-                    </td>
-                    <td className="px-3 py-4 text-[0.84rem] text-body">
-                      {row.decided_by_email ?? '—'}
-                    </td>
-                    <td className="px-3 py-4 text-[0.84rem] text-body">
-                      {row.interview_at ? formatDateTime(row.interview_at) : '—'}
-                    </td>
-                    <td className="px-5 py-4 text-right">
-                      {/* Not offered for a candidate who was not selected:
-                          there are no documents to see, the reason is already
-                          in the row, and opening a record is logged as a read
-                          of somebody's bank details. */}
-                      {row.stage === 'not_selected' ? null : (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => setOpenId(row.id)}
-                          aria-label={`Open ${row.full_name}'s onboarding record`}
-                        >
-                          {row.stage === 'documents_submitted' ? 'Review' : 'Open'}
-                        </Button>
+                {rows.map((row) => {
+                  const openable = canOpen(row);
+                  const open = () => setOpenId(row.id);
+                  return (
+                    <tr
+                      key={row.id}
+                      // The whole row opens the record for a mouse, as the
+                      // design has it. The name below is the same action as a
+                      // real button, so a keyboard reaches it too.
+                      onClick={openable ? open : undefined}
+                      className={cn(
+                        'border-b border-line align-middle last:border-0',
+                        openable && 'cursor-pointer hover:bg-lav-soft',
                       )}
-                    </td>
-                  </tr>
-                ))}
+                    >
+                      <td className="px-4 py-3.5">
+                        {openable ? (
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              open();
+                            }}
+                            className="text-left text-[0.88rem] font-bold text-ink hover:text-violet-deep focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet"
+                            aria-label={`Open ${row.full_name}'s onboarding record`}
+                          >
+                            {row.full_name}
+                          </button>
+                        ) : (
+                          <span className="text-[0.88rem] font-bold text-ink">{row.full_name}</span>
+                        )}
+                        <RoleLine apiKey={row.role} className="mt-0.5" />
+                      </td>
+                      <td className="px-4 py-3.5 text-[0.84rem]">
+                        <a
+                          href={`mailto:${row.email}`}
+                          onClick={(event) => event.stopPropagation()}
+                          className="whitespace-nowrap text-body hover:text-violet-deep hover:underline"
+                        >
+                          {row.email}
+                        </a>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3.5 text-[0.86rem] text-body">
+                        {row.decided_at ? formatDate(row.decided_at) : '—'}
+                        {/* Who decided — a column of its own before, kept here
+                            so the list still answers it at a glance. */}
+                        {row.decided_by_email ? (
+                          <span className="block text-[0.74rem] text-muted">by {row.decided_by_email}</span>
+                        ) : null}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <DocumentsCell row={row} />
+                      </td>
+                      <td className="px-4 py-3.5 text-[0.86rem]">
+                        <ContractCell stage={row.stage} />
+                      </td>
+                      {/* Start dates arrive with contracts, in a later phase. */}
+                      <td className="px-4 py-3.5 text-[0.86rem] text-muted">—</td>
+                      <td className="whitespace-nowrap px-4 py-3.5">
+                        {row.stage === 'documents_submitted' ? (
+                          <Button
+                            size="sm"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              open();
+                            }}
+                          >
+                            Review docs
+                          </Button>
+                        ) : row.stage === 'selected' ? (
+                          <span className="text-[0.78rem] text-muted">
+                            Link sent {row.decided_at ? formatDate(row.decided_at) : ''}
+                          </span>
+                        ) : row.stage === 'hired' ? (
+                          <Pill kind="hired">Hired</Pill>
+                        ) : (
+                          <span className="text-[0.86rem] text-muted">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </div>
 
-      <p className="mt-4 px-1 text-[0.8rem] leading-relaxed text-muted">
-        {total === 0
-          ? 'Nothing here yet.'
-          : `${total} candidate${total === 1 ? '' : 's'} in the pipeline.`}{' '}
-        Contracts and marking somebody hired arrive with a later phase — until then this screen
-        carries the decision, the documents and who handled them.
+      <p className="mt-4 text-[0.8rem] leading-relaxed text-muted">
+        Contracts, start dates and marking somebody hired arrive with a later phase — until then
+        this screen carries the decision, the documents and who handled them.
       </p>
 
       {openId ? (
         <OnboardingDetail
           id={openId}
           onClose={() => setOpenId(null)}
-          // A decision changes a stage, so the cards and the list behind the
-          // dialog are now wrong. Reloaded without the skeleton, so the
-          // dialog does not sit over a flashing page.
+          // A decision changes a stage, so the totals and the list behind the
+          // panel are now wrong. Reloaded without the skeleton, so the panel
+          // does not sit over a flashing page.
           onChanged={load}
         />
       ) : null}

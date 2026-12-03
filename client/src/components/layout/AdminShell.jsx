@@ -350,7 +350,7 @@ export function AdminShell({
           collapsed ? 'lg:pl-[4.75rem]' : 'lg:pl-64',
         )}
       >
-        <header className="sticky top-0 z-20 flex h-16 flex-shrink-0 items-center gap-3 border-b border-line bg-white/85 px-4 backdrop-blur sm:px-6">
+        <header className="sticky top-0 z-20 flex h-16 flex-shrink-0 items-center gap-3 border-b border-line bg-white/85 px-4 backdrop-blur sm:px-6 lg:px-8">
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
@@ -433,8 +433,13 @@ export function AdminShell({
             min-width:auto, so without it a wide table inside refuses to
             shrink and pushes the whole page sideways instead of
             scrolling inside its own container. */}
+        {/* Full width, with the same padding on every admin page. It used to
+            be centred at 1060px, which on a wide screen left a band of empty
+            space either side of the content — the same gap on every page. The
+            header above uses the same horizontal padding, so the title and the
+            content start on one edge. */}
         <main id="main" className="min-w-0 flex-1">
-          <div className="mx-auto w-full max-w-wide px-4 py-6 sm:px-6 sm:py-8">
+          <div className="w-full px-4 py-6 sm:px-6 sm:py-7 lg:px-8">
             {loading ? <Spinner centered label="Loading…" /> : children}
           </div>
         </main>
