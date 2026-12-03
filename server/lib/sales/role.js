@@ -44,6 +44,10 @@ export const SALES_ROLE = Object.freeze({
   // separated), not here: this repository is public. Sales interviews only.
   calendar: Object.freeze({ extraGuestsEnv: 'RECRUIT_GOOGLE_SALES_EXTRA_GUESTS' }),
 
+  // The candidate's emails never name the interviewer: they read "our team"
+  // instead (decided 3 Dec 2026). Emails to the team still name them.
+  hideInterviewerName: true,
+
   score: (answers) => scoreSales(answers),
   normaliseProfile,
   validateProfile,

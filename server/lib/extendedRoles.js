@@ -28,6 +28,8 @@ import { AIDEV_ROLE } from './aidev/role.js';
  *                      review is told about the job (see llmReview.js)
  *   calendar           optional { extraGuestsEnv } -- the .env key listing
  *                      who else joins this role's interviews (meetLink.js)
+ *   hideInterviewerName  optional true -- the candidate's emails say "our
+ *                      team", never the interviewer's name (templates/context.js)
  *
  * Imported by roles.js and questions.js, which sit underneath validate.js, so
  * nothing reached from here may import validate.js, roles.js or questions.js

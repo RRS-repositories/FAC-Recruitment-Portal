@@ -148,7 +148,7 @@ const acceptEmail = ({
           '',
           opening,
           '',
-          `${decision} The next step is a ${interview === 'india' ? 'short video interview' : 'video interview'} with ${data.interviewerName}, our Admin Manager, to discuss the role, your experience and ${interview === 'india' ? 'what to expect if you join our team' : 'the terms of the position'}.`,
+          `${decision} The next step is a ${interview === 'india' ? 'short video interview' : 'video interview'} with ${data.interviewerName}${data.interviewerHidden ? '' : ', our Admin Manager,'} to discuss the role, your experience and ${interview === 'india' ? 'what to expect if you join our team' : 'the terms of the position'}.`,
           '',
           `Please choose a date and time that suits you using the link below — you'll only see slots that are still available${timesNote}:`,
           '',
@@ -162,12 +162,12 @@ const acceptEmail = ({
         ].join('\n'),
         html: shell({
           heading,
-          preview: `Book your interview with ${data.interviewerName}, our Admin Manager.`,
+          preview: `Book your interview with ${data.interviewerName}${data.interviewerHidden ? '' : ', our Admin Manager'}.`,
           body: [
             greeting(data.firstName),
             p(esc(opening)),
             p(
-              `${esc(decision)} The next step is a ${interview === 'india' ? 'short video interview' : 'video interview'} with ${esc(data.interviewerName)}, our Admin Manager, to discuss the role, your experience and ${interview === 'india' ? 'what to expect if you join our team' : 'the terms of the position'}.`,
+              `${esc(decision)} The next step is a ${interview === 'india' ? 'short video interview' : 'video interview'} with ${esc(data.interviewerName)}${data.interviewerHidden ? '' : ', our Admin Manager,'} to discuss the role, your experience and ${interview === 'india' ? 'what to expect if you join our team' : 'the terms of the position'}.`,
             ),
             p(
               `Please choose a date and time that suits you using the button below &mdash; you'll only see slots that are still available${esc(timesNote)}.`,
@@ -325,6 +325,8 @@ const SALES_SAMPLE = {
   roleCountry: 'South Africa',
   timezone: 'Africa/Johannesburg',
   localTime: '15:00',
+  interviewerName: 'our team',
+  interviewerHidden: true,
 };
 
 acceptEmail({
@@ -591,8 +593,8 @@ registerTemplate({
       // the interview is neither "in your diary" nor booked "with you".
       data.guest
         ? data.moved
-          ? `${data.fullName} has moved their interview with ${data.interviewerName}. You are invited to it.`
-          : `${data.fullName} has booked an interview with ${data.interviewerName}. You are invited to it.`
+          ? `${data.fullName} has moved their interview with ${data.interviewerRealName ?? data.interviewerName}. You are invited to it.`
+          : `${data.fullName} has booked an interview with ${data.interviewerRealName ?? data.interviewerName}. You are invited to it.`
         : data.moved
           ? `${data.fullName} has moved their interview.`
           : `${data.fullName} has booked an interview with you.`,
@@ -901,7 +903,9 @@ registerTemplate({
     return {
       subject: NOSHOW_REBOOK.subject,
       text: fill(NOSHOW_REBOOK.text, values),
-      html: fill(NOSHOW_REBOOK.html, values, { html: true }),
+      // The supplied HTML opens a sentence with the name; "our team" (Sales)
+      // needs its capital there.
+      html: fill(NOSHOW_REBOOK.html, values, { html: true }).replace('>our team was waiting', '>Our team was waiting'),
     };
   },
 });
