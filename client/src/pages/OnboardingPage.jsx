@@ -2,11 +2,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { AdminShell } from '@/components/layout/AdminShell';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { Icon } from '@/components/ui/Icon';
 import { OnboardingDetail } from '@/features/dashboard/OnboardingDetail';
-import { Pill, RoleLine } from '@/features/dashboard/onboardingUi';
+import { HireDecisionModal } from '@/features/dashboard/HireDecisionModal';
+import { Pill, RoleLine, roleOf } from '@/features/dashboard/onboardingUi';
 import { adminLatestOnboardingContracts, adminOnboarding } from '@/lib/api';
 import { EmailLink } from '@/features/email/compose';
-import { formatDate } from '@/lib/format';
+import { formatDate, formatDateTime } from '@/lib/format';
+import { gradeFor } from '@shared/scoring';
 import { usePageMeta } from '@/hooks/usePageMeta';
 import { cn } from '@/lib/cn';
 
@@ -23,6 +26,12 @@ import { cn } from '@/lib/cn';
  * two decisions that exist: approve what they sent, or ask again with a
  * reason. Both live in OnboardingDetail, behind a deliberate click — the list
  * itself never carries bank details or a document key.
+ *
+ * Above the pipeline, everyone whose interview was marked attended and who
+ * has not been decided on yet, each with Selected / Not selected. That
+ * decision is taken here and only here (decided 3 Dec 2026) -- the ticks on
+ * the Applicants page are for the interview stage. Selected puts them in the
+ * pipeline below; both answers email the candidate, after a confirmation.
  *
  * Sending a contract and marking somebody hired also live in the panel
  * (features/contracts/OnboardingContractPanel). The Contract and Start date
@@ -65,6 +74,92 @@ const PIPELINE = [
   'contract_signed',
   'hired',
 ];
+
+const SCORE_TONES = { ok: 'text-ok', violet: 'text-violet', warn: 'text-warn', danger: 'text-danger' };
+
+const DECIDE_BUTTON =
+  'grid h-9 w-9 place-items-center rounded-control text-white transition-transform hover:scale-105 motion-reduce:hover:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet';
+
+/**
+ * Attended, not yet decided: Candidate / Score / Interview / Decision, as the
+ * design draws it. Nothing here is a record yet, so a row does not open.
+ */
+function AwaitingDecision({ rows, onDecide }) {
+  if (!rows.length) return null;
+  return (
+    <section className="mb-7" aria-labelledby="awaiting-decision-heading">
+      <h2 id="awaiting-decision-heading" className="mb-3 text-[0.8rem] font-bold uppercase tracking-[0.05em] text-ink">
+        Awaiting decision — interview attended
+        <span className="ml-2 font-extrabold tabular text-violet">{rows.length}</span>
+      </h2>
+      <div className="overflow-hidden rounded-panel border border-line bg-white">
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left">
+            <thead>
+              <tr className="border-b border-line bg-lav-soft text-[0.72rem] uppercase tracking-[0.04em] text-muted">
+                <th scope="col" className="px-4 py-3 font-semibold">Candidate</th>
+                <th scope="col" className="px-4 py-3 font-semibold">Score</th>
+                {/* Off on a phone, so the two buttons stay on screen. */}
+                <th scope="col" className="hidden px-4 py-3 font-semibold sm:table-cell">Interview</th>
+                <th scope="col" className="px-4 py-3 font-semibold">Decision</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => {
+                const score = row.final_score == null ? null : Math.round(Number(row.final_score));
+                return (
+                  <tr key={row.interview_id} className="border-b border-line align-middle last:border-0">
+                    <td className="px-4 py-3.5">
+                      <span className="block text-[0.88rem] font-bold text-ink">{row.full_name}</span>
+                      <RoleLine apiKey={row.role} className="mt-0.5" />
+                    </td>
+                    <td className="px-4 py-3.5 text-[0.9rem] font-bold tabular">
+                      {score == null ? (
+                        <span className="text-muted">—</span>
+                      ) : (
+                        <span className={SCORE_TONES[gradeFor(score).tone]}>{score}%</span>
+                      )}
+                    </td>
+                    <td className="hidden px-4 py-3.5 sm:table-cell">
+                      <Pill kind="approved">Attended</Pill>
+                      {row.interview_at ? (
+                        <span className="mt-1 block whitespace-nowrap text-[0.76rem] text-muted">
+                          {formatDateTime(row.interview_at)}
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onDecide(row, true)}
+                          aria-label={`Select ${row.full_name}`}
+                          title="Selected"
+                          className={cn(DECIDE_BUTTON, 'bg-emerald-600')}
+                        >
+                          <Icon name="check" size={16} strokeWidth={2.6} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDecide(row, false)}
+                          aria-label={`Do not select ${row.full_name}`}
+                          title="Not selected"
+                          className={cn(DECIDE_BUTTON, 'bg-danger')}
+                        >
+                          <Icon name="close" size={16} strokeWidth={2.6} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  );
+}
 
 const STAT_TONES = {
   violet: 'text-violet',
@@ -130,6 +225,8 @@ export function OnboardingPage() {
   });
   // Each row's latest contract, keyed by onboarding id.
   const [contracts, setContracts] = useState({});
+  // { applicant, selected } while the Selected / Not selected dialog is open.
+  const [deciding, setDeciding] = useState(null);
 
   usePageMeta({ title: 'Onboarding — Beacon Legal Group' });
 
@@ -196,6 +293,21 @@ export function OnboardingPage() {
         ))}
       </section>
 
+      <AwaitingDecision
+        rows={data?.awaiting ?? []}
+        onDecide={(row, selected) =>
+          setDeciding({
+            selected,
+            applicant: {
+              id: row.applicant_id,
+              interviewId: row.interview_id,
+              fullName: row.full_name,
+              roleTitle: roleOf(row.role)?.title,
+            },
+          })
+        }
+      />
+
       {/* The filters. Toggle buttons rather than tabs: they narrow one list,
           they do not swap between panels. */}
       <div className="mb-5 flex flex-wrap gap-1.5" role="group" aria-label="Filter by stage">
@@ -242,7 +354,7 @@ export function OnboardingPage() {
             title={tab === 'all' ? 'Nobody has been selected yet' : `Nobody at “${tabLabel}”`}
             body={
               tab === 'all'
-                ? 'When a manager marks an interview Selected, the candidate appears here.'
+                ? 'When a candidate who attended is marked Selected above, they appear here.'
                 : 'Choose All to see the rest of the pipeline.'
             }
           />
@@ -368,6 +480,20 @@ export function OnboardingPage() {
         Open a candidate to approve their documents, send their contract and mark them hired.
         Every contract is also on the Contracts page.
       </p>
+
+      {deciding ? (
+        <HireDecisionModal
+          applicant={deciding.applicant}
+          selected={deciding.selected}
+          onClose={() => setDeciding(null)}
+          onDone={() => {
+            setDeciding(null);
+            // Selected moves them into the pipeline; either way they leave
+            // the list above. The server is the one that knows.
+            load();
+          }}
+        />
+      ) : null}
 
       {openId ? (
         <OnboardingDetail

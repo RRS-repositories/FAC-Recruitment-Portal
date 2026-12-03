@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Icon } from '@/components/ui/Icon';
@@ -170,7 +171,6 @@ export function ApplicantRow({
   onReissue,
   onAttendance,
   onNotAttended,
-  onHireDecision,
   noShowRebook = false,
   fastSubmitSeconds = 240,
   focus = false,
@@ -430,32 +430,18 @@ export function ApplicantRow({
             </Badge>
           ) : applicant.interviewStatus === 'attended' && applicant.interviewId ? (
             /*
-             * Attended, and nothing decided yet. Selected / Not Selected take
-             * the place Accept / Decline had, because this is the same
-             * question one stage later -- and the server refuses both unless
-             * the interview really is attended, so these are the only rows
-             * where they can do anything.
+             * Attended, and nothing decided yet. Selected / Not selected is
+             * taken on the Onboarding page, not here (decided 3 Dec 2026): the
+             * ticks on this page are for the interview stage only. The row
+             * says where to go rather than going quiet.
              */
-            <div className="flex gap-1.5">
-              <button
-                type="button"
-                onClick={() => onHireDecision?.(applicant, true)}
-                aria-label={`Select ${applicant.fullName}`}
-                title="Selected"
-                className="grid h-9 w-9 place-items-center rounded-control bg-emerald-600 text-white transition-transform hover:scale-105 motion-reduce:hover:scale-100"
-              >
-                <Icon name="check" size={16} strokeWidth={2.6} />
-              </button>
-              <button
-                type="button"
-                onClick={() => onHireDecision?.(applicant, false)}
-                aria-label={`Do not select ${applicant.fullName}`}
-                title="Not selected"
-                className="grid h-9 w-9 place-items-center rounded-control bg-danger text-white transition-transform hover:scale-105 motion-reduce:hover:scale-100"
-              >
-                <Icon name="close" size={16} strokeWidth={2.6} />
-              </button>
-            </div>
+            <Link
+              to="/admin/onboarding"
+              className="inline-flex min-h-[36px] items-center gap-1 text-[0.8rem] font-semibold leading-tight text-violet-deep underline-offset-2 hover:underline"
+            >
+              Decide in Onboarding
+              <Icon name="arrowRight" size={13} aria-hidden="true" />
+            </Link>
           ) : (
             <span className="text-[0.86rem] text-muted">Done</span>
           )}
