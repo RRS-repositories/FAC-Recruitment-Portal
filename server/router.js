@@ -5,6 +5,7 @@ import { createRolesRouter } from './routes/roles.js';
 import { createPrivacyRouter } from './routes/privacy.js';
 import { createApplicationsRouter } from './routes/applications.js';
 import { createBookingRouter } from './routes/booking.js';
+import { createOnboardRouter } from './routes/onboard.js';
 import { createAdminRouter } from './routes/admin.js';
 // Imported for its side effects: registering every email template, so a queued
 // row can never find its template missing.
@@ -48,6 +49,7 @@ export function createRecruitRouter({ pool, ipSalt = process.env.IP_HASH_SALT } 
   router.use('/privacy', createPrivacyRouter());
   router.use('/applications', createApplicationsRouter({ ipSalt }));
   router.use('/book', createBookingRouter());
+  router.use('/onboard', createOnboardRouter());
   router.use('/admin', createAdminRouter());
 
   return router;

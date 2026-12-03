@@ -27,6 +27,11 @@ const DashboardPage = lazy(() => import('@/pages/DashboardPage'));
 const TemplatesPage = lazy(() => import('@/pages/TemplatesPage'));
 const SettingsPage = lazy(() => import('@/pages/SettingsPage'));
 const CalendarPage = lazy(() => import('@/pages/CalendarPage'));
+const OnboardingPage = lazy(() => import('@/pages/OnboardingPage'));
+// The candidate's own document page, which is a different thing from the
+// manager's pipeline above despite the neighbouring name: OnboardPage is
+// public and tokenised, OnboardingPage sits behind /admin.
+const OnboardPage = lazy(() => import('@/pages/OnboardPage'));
 const BookingPage = lazy(() => import('@/pages/BookingPage'));
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'));
 const PrivacyPage = lazy(() => import('@/pages/PrivacyPage'));
@@ -97,6 +102,20 @@ export default function App() {
             The one in new emails follows PUBLIC_BASE_URL. */}
         <Route path="/book/:token" element={split(BookingPage)} />
         <Route path="/recruitment/book/:token" element={split(BookingPage)} />
+
+        {/* Both, matching how booking does it. Links in the Selected email
+            follow PUBLIC_BASE_URL, which must end in /recruitment, so the
+            prefixed route is the one that is actually used.
+
+            The bare path is the SPA half of a pair: in production nginx only
+            serves index.html under /recruitment and /admin, so /onboard/:token
+            reaches nothing there — exactly as /book/:token does not. It is
+            kept so the route exists if that rule is ever widened, and so the
+            path works in development, not as a fallback that rescues a link
+            which lost its prefix. It would not. */}
+        <Route path="/onboard/:token" element={split(OnboardPage)} />
+        <Route path="/recruitment/onboard/:token" element={split(OnboardPage)} />
+
         <Route path="/admin" element={split(DashboardPage)} />
         {/* The same applicants page, one role at a time — the per-role links in
             the admin menu. The page reads the role from the URL; an unknown
@@ -105,6 +124,7 @@ export default function App() {
         <Route path={ROLE_APPLICANTS_BASE} element={<Navigate to={APPLICANTS_PATH} replace />} />
         <Route path="/admin/templates" element={split(TemplatesPage)} />
         <Route path="/admin/calendar" element={split(CalendarPage)} />
+        <Route path="/admin/onboarding" element={split(OnboardingPage)} />
         <Route path="/admin/settings" element={split(SettingsPage)} />
 
         {/* The shapes these pages used to have. Kept working rather than

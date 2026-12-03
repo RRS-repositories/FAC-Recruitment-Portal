@@ -29,6 +29,16 @@ import { REBOOK_EXPIRY_DAYS } from '../lib/rebookPolicy.js';
 const bookingUrl = (token) => `${publicBaseUrl()}/book/${token}`;
 
 /**
+ * Where a selected candidate submits their ID and bank details.
+ *
+ * Same shape as bookingUrl, and for the same reason composed from
+ * PUBLIC_BASE_URL rather than written out: that variable ends in
+ * `/recruitment`, and a link without that prefix reaches nothing under the
+ * candidate-facing nginx rule.
+ */
+const onboardUrl = (token) => `${publicBaseUrl()}/onboard/${token}`;
+
+/**
  * The note beside the booking button.
  *
  * The supplied template says the interview takes place on Google Meet. It
@@ -933,7 +943,328 @@ registerTemplate({
   }),
 });
 
+
+// ── After the interview: selected, or not ───────────────────────────────────
+
+/*
+ * The two emails a manager's post-interview decision sends.
+ *
+ * Wording follows the supplied email-selected.html and
+ * email-not-selected.html, rendered in this file's idiom rather than with
+ * mustache, so they carry the same layout and legal footer as every other
+ * template.
+ */
+
+registerTemplate({
+  key: 'recruit.interview.selected',
+  title: 'Selected after interview',
+  audience: 'candidate',
+  when: 'When a manager marks a candidate as Selected after their interview.',
+  description:
+    'Congratulates them and confirms the role. Carries the link to submit ID and bank details when document collection is configured; says we will be in touch when it is not.',
+  mergeFields: ['firstName', 'roleTitle', 'interviewerName', 'token'],
+  sample: {
+    firstName: 'Priya',
+    roleTitle: 'Paralegal Internship',
+    interviewerName: 'Priyanshu Srivastava',
+    token: 'sample-onboarding-token',
+    onboardExpiryDays: 7,
+  },
+  load,
+  /*
+   * Two shapes, one template, the same way recruit.cancelled.byus has two.
+   *
+   * With a token, document collection is switched on and the email asks for
+   * the ID and bank details. Without one it is not configured yet -- Phase 1
+   * of this work ships before Phase 2 -- so the candidate is still told they
+   * were selected, and told the next step is coming, rather than being sent a
+   * dead link or nothing at all.
+   *
+   * The deadline is only ever mentioned alongside a link that honours it.
+   */
+  render: (data) => {
+    const collecting = Boolean(data.token);
+    const link = collecting ? onboardUrl(data.token) : null;
+    const days = data.onboardExpiryDays ?? 7;
+
+    const CONGRATS = `Following your interview with ${data.interviewerName}, we are pleased to confirm that you have been selected for the ${data.roleTitle} role at Beacon Legal Group.`;
+    const ASK =
+      'Before we can send your probation contract, we need a few details from you. Please use the secure link below to provide:';
+    const ID_LINE =
+      '1. Proof of identity — a clear photo or scan of your passport, national ID card, or driving licence.';
+    const BANK_LINE =
+      '2. Bank details — your account holder name, bank name, account number and branch code, so we can set up your salary payment.';
+    const DEADLINE = `The link is valid for ${days} days. If it expires before you have used it, reply to this email and we will send a new one.`;
+    const NEXT_1 = '1. Submit your ID and bank details using the secure link above.';
+    const NEXT_2 = '2. Our team will review your documents within 48 hours.';
+    const NEXT_3 = '3. Once approved, we will send your probation contract to sign.';
+    const NOT_YET =
+      'We will be in touch shortly with the next steps, including the details we need from you before your probation contract can be issued.';
+    const CLOSING = 'Congratulations once again, and welcome aboard.';
+
+    return {
+      subject: 'Great news from Beacon Legal Group',
+      text: [
+        `Dear ${data.firstName},`,
+        '',
+        CONGRATS,
+        '',
+        ...(collecting
+          ? [
+              ASK,
+              '',
+              ID_LINE,
+              BANK_LINE,
+              '',
+              `▶ Submit my details: ${link}`,
+              '',
+              DEADLINE,
+              '',
+              'What happens next',
+              '',
+              NEXT_1,
+              NEXT_2,
+              NEXT_3,
+            ]
+          : [NOT_YET]),
+        '',
+        CLOSING,
+        '',
+        SIGN_OFF,
+      ].join('\n'),
+      html: shell({
+        heading: "You've been selected",
+        preview: collecting
+          ? `Congratulations ${data.firstName} — complete your onboarding inside.`
+          : `Congratulations ${data.firstName} — we will be in touch with the next steps.`,
+        body: [
+          greeting(data.firstName),
+          p(esc(CONGRATS)),
+          ...(collecting
+            ? [
+                p(esc(ASK)),
+                p(esc(ID_LINE)),
+                p(esc(BANK_LINE)),
+                button(link, 'Submit my details'),
+                callout(esc(DEADLINE)),
+                p('<strong>What happens next</strong>'),
+                p(esc(NEXT_1)),
+                p(esc(NEXT_2)),
+                p(esc(NEXT_3)),
+              ]
+            : [p(esc(NOT_YET))]),
+          p(esc(CLOSING)),
+        ].join('\n'),
+      }),
+    };
+  },
+});
+
+registerTemplate({
+  key: 'recruit.interview.not_selected',
+  title: 'Not selected after interview',
+  audience: 'candidate',
+  when: 'When a manager marks a candidate as Not Selected after their interview.',
+  description:
+    'Thanks them for attending, says we are not progressing, invites a future application. Deliberately gives no reason.',
+  mergeFields: ['firstName', 'roleTitle', 'interviewerName'],
+  sample: {
+    firstName: 'Thandi',
+    roleTitle: 'Sales & Customer Service',
+    interviewerName: 'Priyanshu Srivastava',
+  },
+  load,
+  /*
+   * No reason is given, and none is available to this template.
+   *
+   * The manager's reason is recorded against the interview for the team and
+   * the audit trail, and shared/notSelectedReasons.js deliberately carries no
+   * candidate-facing wording. "We preferred somebody else" and "not a culture
+   * fit" are true, useless to hear and impossible to argue with. So this email
+   * is warm, short, and says only what is worth saying.
+   */
+  render: (data) => {
+    const THANKS = `Thank you for attending your interview with ${data.interviewerName}. It was a pleasure to learn more about you and what you would bring to the ${data.roleTitle} role.`;
+    const DECISION =
+      'After careful consideration, we have decided not to progress your application at this time. This was not an easy decision, and it is not a reflection of your abilities.';
+    const APPRECIATION =
+      'We genuinely appreciate the effort you put into your application and your interview, and we would welcome an application from you again in the future.';
+    const ENCOURAGE =
+      'Do keep an eye on our careers page for new openings — the qualities you showed are ones we value.';
+    const CLOSING = 'We wish you every success in your career.';
+
+    return {
+      subject: 'Your interview with Beacon Legal Group',
+      ...bodyBoth({
+        heading: 'Thank you for your interview',
+        preview: `Thank you for attending your interview, ${data.firstName}.`,
+        signOff: SIGN_OFF,
+        lines: [
+          `Dear ${data.firstName},`,
+          '',
+          THANKS,
+          '',
+          DECISION,
+          '',
+          APPRECIATION,
+          '',
+          ENCOURAGE,
+          '',
+          CLOSING,
+        ],
+      }),
+    };
+  },
+});
+
+
+registerTemplate({
+  key: 'recruit.onboard.resubmit',
+  title: 'Please send your documents again',
+  audience: 'candidate',
+  when: 'When a manager asks a candidate to resubmit their ID or bank details.',
+  description:
+    "Says what needs correcting, in the manager's own words, and carries a fresh link. The previous link has stopped working.",
+  mergeFields: ['firstName', 'token', 'reason'],
+  sample: {
+    firstName: 'Thandi',
+    token: 'sample-onboarding-token',
+    reason: 'The photo of your ID was too blurry to read the number.',
+    onboardExpiryDays: 7,
+  },
+  load,
+  /*
+   * The reason IS sent here, unlike the not-selected email.
+   *
+   * The test for whether a reason belongs in an email is whether the person
+   * can do anything about it. "We preferred another candidate" fails that;
+   * "the photo was too blurry to read" is the entire point of the message. A
+   * candidate asked to redo something without being told what will send the
+   * same thing back.
+   */
+  render: (data) => {
+    const link = onboardUrl(data.token);
+    const days = data.onboardExpiryDays ?? 7;
+    const reason = String(data.reason ?? '').trim();
+
+    const OPENING =
+      'Thank you for sending your details. Before we can continue, we need one thing corrected.';
+    const WHAT = reason || 'Please check the details you sent and submit them again.';
+    const ASK = 'Please use the link below to send them again.';
+    const DEADLINE = `This link is new and valid for ${days} days. Any earlier link we sent you no longer works.`;
+    const CLOSING = 'Sorry for the extra step, and thank you for your patience.';
+
+    return {
+      subject: 'Please resend your onboarding documents',
+      text: [
+        `Dear ${data.firstName},`,
+        '',
+        OPENING,
+        '',
+        `What needs correcting: ${WHAT}`,
+        '',
+        ASK,
+        '',
+        `▶ Send my details again: ${link}`,
+        '',
+        DEADLINE,
+        '',
+        CLOSING,
+        '',
+        SIGN_OFF,
+      ].join('\n'),
+      html: shell({
+        heading: 'One thing to correct',
+        preview: `We need one correction before we can continue, ${data.firstName}.`,
+        body: [
+          greeting(data.firstName),
+          p(esc(OPENING)),
+          callout(`<strong>What needs correcting:</strong> ${esc(WHAT)}`),
+          p(esc(ASK)),
+          button(link, 'Send my details again'),
+          p(esc(DEADLINE)),
+          p(esc(CLOSING)),
+        ].join('\n'),
+      }),
+    };
+  },
+});
+
+
+registerTemplate({
+  key: 'recruit.onboard.reminder',
+  title: 'Your documents are still needed',
+  audience: 'candidate',
+  when: 'A few days before a document link expires, if nothing has been submitted.',
+  description:
+    'A friendly nudge that points at the link already sent, and offers a new one on reply. Deliberately carries no link of its own.',
+  mergeFields: ['firstName', 'daysLeft'],
+  sample: { firstName: 'Thandi', daysLeft: 3 },
+  load,
+  /*
+   * No link in this email, on purpose.
+   *
+   * The document token is stored only as a hash — the same protection booking
+   * links have — so the link we sent cannot be rebuilt here. Three ways round
+   * that were weighed on 2 Dec:
+   *
+   *   · mint a fresh link, which kills the one in the Selected email, so a
+   *     candidate returning to that email days later finds it dead;
+   *   · keep an encrypted copy of the token, which makes live links
+   *     recoverable from the database;
+   *   · point at the email they already have, and offer a new one on reply.
+   *
+   * The third was chosen, because of how each FAILS. The first confuses
+   * somebody we have just hired, with a dead link we sent them. The second
+   * turns a database leak into live access to people's ID-upload forms. The
+   * third makes somebody reply to an email — which puts a stuck candidate in
+   * touch with a person, where they wanted to be anyway.
+   *
+   * The reminder is a convenience, not the safety net. The safety net is a
+   * manager looking at the Onboarding pipeline, which shows exactly who has
+   * not submitted.
+   */
+  render: (data) => {
+    const days = Number(data.daysLeft ?? 3);
+    const when = days <= 1 ? 'tomorrow' : `in ${days} days`;
+
+    const OPENING =
+      'Just a reminder that we still need a couple of things from you before we can send your contract.';
+    const WHAT = 'Proof of identity, and your bank details for your salary.';
+    const WHERE =
+      'Please use the secure link in our earlier email, the one headed "Great news from Beacon Legal Group".';
+    const DEADLINE = `That link runs out ${when}.`;
+    const OFFER =
+      'If you cannot find that email, or the link has already run out, just reply to this one and we will send you a new link.';
+    const CLOSING = 'If you have already sent these, thank you — you can ignore this.';
+
+    return {
+      subject: 'Your documents are still needed',
+      ...bodyBoth({
+        heading: 'Your documents are still needed',
+        preview: `A couple of things still to send, ${data.firstName}.`,
+        signOff: SIGN_OFF,
+        lines: [
+          `Dear ${data.firstName},`,
+          '',
+          OPENING,
+          '',
+          WHAT,
+          '',
+          WHERE,
+          '',
+          DEADLINE,
+          '',
+          OFFER,
+          '',
+          CLOSING,
+        ],
+      }),
+    };
+  },
+});
+
 /** Imported for its side effects; exported so a caller can assert it loaded. */
 // Every registerTemplate() in this file. It had fallen behind (it read 11 while
 // 17 were registered); templates.test.js now pins it to the registry.
-export const TEMPLATE_COUNT = 22;
+export const TEMPLATE_COUNT = 26;

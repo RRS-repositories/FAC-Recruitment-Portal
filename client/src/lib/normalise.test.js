@@ -75,6 +75,10 @@ const INTERN_EXPECTED = {
   meetLink: null,
   interviewStatus: 'not_invited',
   interviewAt: null,
+  // recruit_019. Both null on a row with no interview and no decision, which
+  // is every row the shape of this one.
+  interviewId: null,
+  hireStage: null,
   interviewFinalChance: false,
   interviewExpiresAt: null,
   noShowCount: 0,
@@ -236,4 +240,36 @@ test('an AI developer list row (no profile yet) adds nothing', () => {
 test('a profile that is not a plain object is ignored', () => {
   assert.equal('profile' in normaliseApplicant({ ...INTERN_ROW, profile: ['x'] }), false);
   assert.equal('profile' in normaliseApplicant({ ...INTERN_ROW, profile: 'x' }), false);
+});
+
+/*
+ * The post-interview decision (recruit_019).
+ *
+ * Both fields feed the Decision cell's choice about whether to offer Selected
+ * / Not Selected, so a wrong default here draws buttons the server will refuse
+ * -- or hides them on rows where they belong.
+ */
+
+test('no hire stage sent reads as "not decided", not as a stage', () => {
+  // Before this feature existed every row was undecided, and that is what an
+  // older response must still mean.
+  assert.equal(normaliseApplicant(INTERN_ROW).hireStage, null);
+  assert.equal(normaliseApplicant({ ...INTERN_ROW, hire_stage: undefined }).hireStage, null);
+  assert.equal(normaliseApplicant({ ...INTERN_ROW, hire_stage: null }).hireStage, null);
+});
+
+test('a hire stage is passed through exactly as sent', () => {
+  assert.equal(normaliseApplicant({ ...INTERN_ROW, hire_stage: 'selected' }).hireStage, 'selected');
+  assert.equal(normaliseApplicant({ ...INTERN_ROW, hire_stage: 'hired' }).hireStage, 'hired');
+  // Not mapped and not defaulted: a stage this build does not know must still
+  // reach the badge, which draws it neutral with its own code rather than
+  // leaving the cell blank.
+  assert.equal(normaliseApplicant({ ...INTERN_ROW, hire_stage: 'something_new' }).hireStage, 'something_new');
+});
+
+test('the interview id is passed through, and absent is null', () => {
+  assert.equal(normaliseApplicant({ ...INTERN_ROW, interview_id: 'i9' }).interviewId, 'i9');
+  // Null rather than undefined, so the row's `Boolean(interviewId)` check
+  // cannot be fooled into drawing a button with nothing to post to.
+  assert.equal(normaliseApplicant(INTERN_ROW).interviewId, null);
 });

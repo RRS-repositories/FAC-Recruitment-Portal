@@ -17,8 +17,25 @@ import { writtenQuestionsFor } from '../lib/roles.js';
 import { publicQuestionsFor } from '../lib/questions.js';
 import { parseRange, voiceContentType, voiceFilename } from '../lib/voiceDownload.js';
 import { generateBookingToken, tokenExpiry } from '../lib/bookingToken.js';
-import { notifyCancelledByUs, notifyDecision, notifyMeetingLink, notifyNoShow } from '../lib/notify.js';
+import {
+  notifyCancelledByUs,
+  notifyDecision,
+  notifyInterviewDecision,
+  notifyMeetingLink,
+  notifyOnboardResubmit,
+  notifyNoShow,
+} from '../lib/notify.js';
 import { isDeclineReason, NO_REASON } from '../../shared/declineReasons.js';
+import { collectsDocuments, onboardingRoleKeys } from '../lib/onboarding/roles.js';
+import { bankForManager, detailColumns, tokenDaysFor } from '../lib/onboarding/record.js';
+import { deleteIdDocument, idDocumentExists, resolveIdDocument } from '../lib/onboarding/documents.js';
+import { onboardKeyProblem, onboardKeyReady } from '../lib/onboardCrypto.js';
+import {
+  isNotSelectedReason,
+  noteForStorage,
+  NO_REASON as NOT_SELECTED_NO_REASON,
+  reasonForStorage,
+} from '../../shared/notSelectedReasons.js';
 import { cancelPendingFor, historyFor } from '../lib/outbox.js';
 import { describeTemplates } from '../lib/templates.js';
 import { mailMode } from '../lib/mailer.js';
@@ -29,6 +46,11 @@ import { FLAGS, allFlags, isEnabled, setFlag } from '../lib/flags.js';
 import { EMAIL, FIELD_LIMITS } from '../lib/validate.js';
 import { addBlackout, listBlackouts, removeBlackout } from '../lib/blackouts.js';
 import { dueForDeletion, retentionMonths, setRetentionMonths } from '../lib/retention.js';
+import {
+  dueForOnboardingDeletion,
+  setOnboardingRetentionDays,
+  uncoveredRecords,
+} from '../lib/onboarding/retention.js';
 import { buildCalendar } from '../lib/calendar.js';
 import { markNotAttended, previewNotAttended } from '../lib/notAttended.js';
 import { cancelMeetLink } from '../lib/meetLink.js';
@@ -65,6 +87,24 @@ const AI_LEVELS = new Set(['clean', 'possible', 'ai_used']);
  */
 const INTERVIEW_FILTERS = new Set(['invited', 'booked', 'no_show']);
 
+/*
+ * The hiring stages, in pipeline order. Mirrors recruit_hire_stage in
+ * recruit_019 -- the enum is the source of truth, and this is the order the
+ * stat cards are drawn in, which SQL has no opinion about.
+ *
+ * Only the first two are reachable today; the rest arrive with the onboarding
+ * phases, and are listed now so the screen needs no change when they do.
+ */
+const HIRE_STAGES = new Set([
+  'selected',
+  'not_selected',
+  'documents_submitted',
+  'documents_approved',
+  'contract_sent',
+  'contract_signed',
+  'hired',
+]);
+
 const LIST = `
   SELECT a.id, a.created_at, a.role, a.full_name, a.email, a.phone,
          a.rule_score, a.final_score, a.status, a.duration_sec,
@@ -74,7 +114,15 @@ const LIST = `
          -- managers live on -- cannot break if code lands before recruit_015.
          COALESCE((to_jsonb(a) ->> 'do_not_rehire')::boolean, false) AS do_not_rehire,
          to_jsonb(a) ->> 'do_not_rehire_reason' AS do_not_rehire_reason,
+         i.id AS interview_id,
          i.status AS interview_status, i.starts_at AS interview_at,
+         -- The post-interview decision, if one has been taken (recruit_019).
+         -- Referenced plainly rather than through to_jsonb because this is a
+         -- missing TABLE, not a missing column, and no trick hides that: the
+         -- deploy applies migrations before restarting, which is the procedure
+         -- in the runbook and the order this depends on.
+         (SELECT o.stage::text FROM recruit_onboarding o
+           WHERE o.interview_id = i.id) AS hire_stage,
          -- The no-show re-book's chips: whether the latest interview is a final
          -- chance, when its link runs out, and how many interviews were missed.
          -- Same to_jsonb rule as above.
@@ -84,7 +132,7 @@ const LIST = `
            WHERE n.applicant_id = a.id AND n.status = 'no_show') AS no_show_count
     FROM recruit_applicants a
     LEFT JOIN LATERAL (
-      SELECT li.status, li.starts_at, li.token_expires_at,
+      SELECT li.id, li.status, li.starts_at, li.token_expires_at,
              COALESCE((to_jsonb(li) ->> 'is_final_chance')::boolean, false) AS is_final_chance
         FROM recruit_interviews li
        WHERE li.applicant_id = a.id
@@ -523,6 +571,19 @@ export function createAdminRouter() {
       // something that quietly happens overnight.
       const { months, due } = await dueForDeletion();
 
+      /*
+       * The same, for onboarding documents -- plus the number of documents no
+       * rule covers.
+       *
+       * That second number is the important one. The portal holds government
+       * ID and bank details for stages this sweep deliberately will not touch
+       * (see lib/onboarding/retention.js), and a retention policy with a
+       * silent gap is how a passport scan is still on a disk three years
+       * later. Reported so it is a figure somebody can be asked about.
+       */
+      const onboardingRetention = await dueForOnboardingDeletion();
+      const uncovered = await uncoveredRecords();
+
       return res.json({
         ok: true,
         you: req.admin,
@@ -543,7 +604,26 @@ export function createAdminRouter() {
         // posted to the channel" from "posting was never switched on".
         chatMode: chatMode(),
         chatMissing: chatMissing(),
+        // Same reason a fourth time, and the sharpest case of it. Without a
+        // usable key no document link is ever minted, so every selected
+        // candidate silently gets the Selected email with no link in it --
+        // which looks exactly like a feature nobody has used yet. Settings
+        // says the key is missing, and the switch below refuses to turn
+        // onboarding on until it is there.
+        onboardingMode: onboardKeyReady() ? 'on' : 'off',
+        onboardingMissing: onboardKeyProblem(),
+        // Which roles collect documents at all, from the registry rather than
+        // a list typed here, so switching a role on cannot leave this stale.
+        onboardingRoles: onboardingRoleKeys(),
         retention: { months, dueCount: due.length },
+        onboardingRetention: {
+          days: onboardingRetention.days,
+          dueCount: onboardingRetention.due.length,
+          // Documents nothing will ever delete, by stage. Zero is the number
+          // worth seeing here; anything else is a question.
+          uncoveredCount: uncovered.total,
+          uncoveredByStage: uncovered.byStage,
+        },
       });
     } catch (error) {
       console.error('[fac-recruit] settings load failed:', error.message);
@@ -678,6 +758,327 @@ export function createAdminRouter() {
    * availability rules, the bookings and the blocked periods. Blocking time
    * from it goes through the same endpoint the settings screen uses.
    */
+
+  /**
+   * The onboarding pipeline: everyone who got past the interview.
+   *
+   * One query for the rows and one for the counts, rather than counting in
+   * JavaScript over a page of rows — the stat cards are about every candidate
+   * in the pipeline, not the twenty-five being shown, and those are different
+   * numbers the moment there are more than twenty-five.
+   *
+   * Only `selected` and `not_selected` are reachable today. The later stages
+   * are selected for and counted anyway, so the screen needs no change when
+   * Phase 2 starts writing them.
+   */
+  router.get('/onboarding', async (req, res) => {
+    // An allow-list, like the applicants list's filters: anything else means
+    // no narrowing rather than an error, so a stale bookmark still works.
+    const stage = HIRE_STAGES.has(req.query.stage) ? req.query.stage : null;
+
+    try {
+      const { rows } = await pool.query(
+        `SELECT o.id, o.stage::text AS stage, o.decided_at, o.stage_changed_at,
+                adm.email AS decided_by_email,
+                i.id AS interview_id, i.starts_at AS interview_at,
+                i.not_selected_reason, i.not_selected_note,
+                a.id AS applicant_id, a.full_name, a.email, a.role
+           FROM recruit_onboarding o
+           JOIN recruit_interviews i ON i.id = o.interview_id
+           JOIN recruit_applicants a ON a.id = i.applicant_id
+           LEFT JOIN recruit_admins adm ON adm.id = o.decided_by
+          WHERE ($1::text IS NULL OR o.stage::text = $1)
+          ORDER BY o.stage_changed_at DESC
+          LIMIT 200`,
+        [stage],
+      );
+
+      // Every stage, including the ones at zero: a card that disappears when
+      // its count is nil makes the row jump about and hides the fact that
+      // nobody is at that step.
+      const { rows: counts } = await pool.query(
+        `SELECT stage::text AS stage, count(*)::int AS n
+           FROM recruit_onboarding GROUP BY stage`,
+      );
+      const byStage = Object.fromEntries([...HIRE_STAGES].map((s) => [s, 0]));
+      for (const row of counts) byStage[row.stage] = row.n;
+
+      return res.json({ ok: true, stage, counts: byStage, candidates: rows });
+    } catch (error) {
+      console.error('[fac-recruit] onboarding list failed:', error.message);
+      return res.status(503).json({ ok: false, error: 'Could not load the onboarding pipeline.' });
+    }
+  });
+
+
+  /**
+   * One candidate's onboarding record, in full.
+   *
+   * The only place the bank details are decrypted, and the only request that
+   * returns them. Decided 2 Dec: the manager portal shows them in full,
+   * unmasked — a manager setting up a salary payment needs the whole number,
+   * and half of one invites a transcription error. What protects the data is
+   * that this is one record at a time: the pipeline list does not carry the
+   * columns at all.
+   */
+  router.get('/onboarding/:id', async (req, res) => {
+    try {
+      const { rows } = await pool.query(
+        `SELECT ${detailColumns()},
+                i.id AS interview_id, i.starts_at AS interview_at,
+                a.id AS applicant_id, a.full_name, a.email, a.role
+           FROM recruit_onboarding o
+           JOIN recruit_interviews i ON i.id = o.interview_id
+           JOIN recruit_applicants a ON a.id = i.applicant_id
+          WHERE o.id = $1`,
+        [req.params.id],
+      );
+      const row = rows[0];
+      if (!row) return res.status(404).json({ ok: false, error: 'No such onboarding record.' });
+
+      console.log(`[fac-recruit] ${req.admin.email} opened onboarding ${req.params.id}`);
+
+      return res.json({
+        ok: true,
+        record: {
+          id: row.id,
+          stage: row.stage,
+          fullName: row.full_name,
+          email: row.email,
+          role: row.role,
+          interviewAt: row.interview_at,
+          decidedAt: row.decided_at,
+          documentsSubmittedAt: row.documents_submitted_at,
+          documentsApprovedAt: row.documents_approved_at,
+          resubmitRequestedAt: row.resubmit_requested_at,
+          resubmitReason: row.resubmit_reason,
+          // So the panel distinguishes "destroyed under the retention policy"
+          // from "never submitted". Those look identical in the columns and
+          // must not look identical on screen.
+          documentsDeletedAt: row.documents_deleted_at ?? null,
+          docLinkExpiresAt: row.doc_token_expires_at,
+          idDocument: row.id_document_key
+            ? { mime: row.id_document_mime, bytes: row.id_document_size_bytes }
+            : null,
+          // Labelled and ordered by the role, so the panel renders "Branch
+          // code" for Sales and would render "IFSC code" for an Indian role
+          // without the panel knowing either exists.
+          bank: bankForManager(row.role, row),
+        },
+      });
+    } catch (error) {
+      console.error('[fac-recruit] onboarding detail failed:', error.message);
+      return res.status(503).json({ ok: false, error: 'Could not load that record.' });
+    }
+  });
+
+  /** The ID document itself. */
+  router.get('/onboarding/:id/document', async (req, res) => {
+    try {
+      const { rows } = await pool.query(
+        `SELECT id_document_key, id_document_mime, documents_deleted_at
+           FROM recruit_onboarding WHERE id = $1`,
+        [req.params.id],
+      );
+      const row = rows[0];
+      // 410, not 404, and it says why. "Gone because we promised to destroy
+      // it" and "never arrived" are different facts, and a manager chasing a
+      // missing document deserves the one that is true -- the same
+      // distinction the CV and voice-note downloads already make.
+      if (row?.documents_deleted_at) {
+        return res.status(410).json({
+          ok: false,
+          error: 'That document was deleted under our retention policy.',
+        });
+      }
+      if (!row?.id_document_key) return res.status(404).json({ ok: false, error: 'No document on file.' });
+      if (!(await idDocumentExists(row.id_document_key))) {
+        return res.status(404).json({ ok: false, error: 'That file is missing from storage.' });
+      }
+
+      // Every download of somebody's passport is worth a line in the log.
+      console.log(`[fac-recruit] ${req.admin.email} downloaded ID document for onboarding ${req.params.id}`);
+
+      // `attachment` so a PDF cannot render in-page and run anything, and
+      // octet-stream for the same reason — the manager's browser is not asked
+      // to interpret a candidate's file.
+      res.set('Content-Disposition', 'attachment; filename="id-document"');
+      res.set('Content-Type', 'application/octet-stream');
+      // Somebody's identity document must not sit in a proxy cache.
+      res.set('Cache-Control', 'no-store, max-age=0');
+      createReadStream(resolveIdDocument(row.id_document_key)).pipe(res);
+      return undefined;
+    } catch (error) {
+      console.error('[fac-recruit] document download failed:', error.message);
+      return res.status(503).json({ ok: false, error: 'Could not fetch that document.' });
+    }
+  });
+
+  /** The documents are good: unlock whatever comes next. */
+  router.post('/onboarding/:id/approve-docs', async (req, res) => {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const { rows } = await client.query(
+        `UPDATE recruit_onboarding o
+            SET stage = 'documents_approved',
+                stage_changed_at = now(),
+                documents_approved_at = now(),
+                documents_approved_by = $2,
+                updated_at = now()
+           FROM recruit_interviews i, recruit_applicants a
+          WHERE o.id = $1 AND i.id = o.interview_id AND a.id = i.applicant_id
+            AND o.stage = 'documents_submitted'
+         RETURNING o.id, a.id AS applicant_id`,
+        [req.params.id, req.admin.id ?? null],
+      );
+
+      if (!rows[0]) {
+        await client.query('ROLLBACK');
+        // Not at documents_submitted: either nothing has arrived, or somebody
+        // has already decided. Both mean "your view is stale".
+        return res.status(409).json({
+          ok: false,
+          error: 'Those documents are not waiting for approval, or have already been approved.',
+        });
+      }
+
+      await client.query(
+        `INSERT INTO recruit_audit (applicant_id, actor_email, action, payload)
+         VALUES ($1, $2, $3, $4)`,
+        [
+          rows[0].applicant_id,
+          req.admin.email,
+          'onboarding_documents_approved',
+          JSON.stringify({ onboardingId: req.params.id, approvedBy: req.admin.email }),
+        ],
+      );
+
+      await client.query('COMMIT');
+      return res.json({ ok: true, stage: 'documents_approved' });
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[fac-recruit] approve documents failed:', error.message);
+      return res.status(503).json({ ok: false, error: 'Could not approve those documents.' });
+    } finally {
+      client.release();
+    }
+  });
+
+  /**
+   * Ask for them again, with a reason the candidate reads.
+   *
+   * A NEW token is minted, which is what kills the old one — decided 2 Dec,
+   * the same rule as reissuing a booking link: if the reason for asking again
+   * is that the first went somewhere wrong, the wrong link must stop working.
+   *
+   * The existing document is deleted. A manager asking for a resubmission has
+   * judged the file unusable, and keeping an unreadable passport scan serves
+   * nobody — it would also leave two files on disk when the replacement has a
+   * different extension.
+   */
+  router.post('/onboarding/:id/resubmit-docs', async (req, res) => {
+    const reason = String(req.body?.reason ?? '').trim().slice(0, 500);
+    if (!reason) {
+      // The candidate is about to be asked to do this again. Not saying why
+      // would be the one version of this that is worse than silence.
+      return res.status(400).json({ ok: false, error: 'Please say what needs correcting.' });
+    }
+
+    const client = await pool.connect();
+    let oldKey = null;
+    try {
+      await client.query('BEGIN');
+
+      const { rows: found } = await client.query(
+        `SELECT o.id, o.id_document_key, a.id AS applicant_id, a.full_name, a.email, a.role
+           FROM recruit_onboarding o
+           JOIN recruit_interviews i ON i.id = o.interview_id
+           JOIN recruit_applicants a ON a.id = i.applicant_id
+          WHERE o.id = $1
+            AND o.stage IN ('documents_submitted', 'selected')`,
+        [req.params.id],
+      );
+      const row = found[0];
+      if (!row) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          ok: false,
+          error: 'That candidate is not at a stage where documents can be requested again.',
+        });
+      }
+      oldKey = row.id_document_key;
+
+      if (!onboardKeyReady()) {
+        await client.query('ROLLBACK');
+        // The new link would lead to a form whose details cannot be
+        // encrypted, so it is not sent at all.
+        return res.status(503).json({
+          ok: false,
+          error: 'Document collection is not configured (no encryption key), so a new link cannot be sent.',
+        });
+      }
+
+      const minted = generateBookingToken();
+      await client.query(
+        `UPDATE recruit_onboarding
+            SET stage = 'selected',
+                stage_changed_at = now(),
+                doc_token_hash = $2,
+                doc_token_expires_at = $3,
+                documents_submitted_at = NULL,
+                id_document_key = NULL,
+                id_document_mime = NULL,
+                id_document_size_bytes = NULL,
+                resubmit_reason = $4,
+                resubmit_requested_at = now(),
+                -- Cleared with the new token, or the new link is never
+                -- chased: the reminder sweep only claims rows where this is
+                -- null, so a candidate reminded about their FIRST link would
+                -- have their second one expire in silence. A new token is a
+                -- new deadline and gets its own nudge.
+                reminder_sent_at = NULL,
+                updated_at = now()
+          WHERE id = $1`,
+        [row.id, minted.hash, tokenExpiry(tokenDaysFor(row.role)), reason],
+      );
+
+      await client.query(
+        `INSERT INTO recruit_audit (applicant_id, actor_email, action, payload)
+         VALUES ($1, $2, $3, $4)`,
+        [
+          row.applicant_id,
+          req.admin.email,
+          'onboarding_resubmit_requested',
+          JSON.stringify({ onboardingId: row.id, reason, requestedBy: req.admin.email }),
+        ],
+      );
+
+      await notifyOnboardResubmit(client, {
+        applicant: { id: row.applicant_id, full_name: row.full_name, email: row.email, role: row.role },
+        onboardingId: row.id,
+        token: minted.token,
+        reason,
+        expiryDays: tokenDaysFor(row.role),
+      });
+
+      await client.query('COMMIT');
+
+      // The old file goes only once the row no longer points at it, so a
+      // rollback cannot leave a row referencing a deleted document.
+      if (oldKey) await deleteIdDocument(oldKey).catch(() => {});
+
+      return res.json({ ok: true, stage: 'selected', onboardToken: minted.token });
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[fac-recruit] resubmit request failed:', error.message);
+      return res.status(503).json({ ok: false, error: 'Could not request those documents again.' });
+    } finally {
+      client.release();
+    }
+  });
+
   router.get('/calendar', async (req, res) => {
     try {
       const { rows } = await pool.query(
@@ -734,11 +1135,63 @@ export function createAdminRouter() {
     }
   });
 
+  /**
+   * How long a not-selected candidate's documents are kept.
+   *
+   * Its own route rather than part of the CV retention form: they are
+   * different periods over different data, measured in different units, and
+   * one should never be saveable as a side effect of changing the other.
+   *
+   * 0 switches deletion off, and is accepted deliberately — an operator who
+   * has to keep documents for a dispute needs a way to say so that is not
+   * "comment out the sweep". Settings says plainly what 0 means.
+   */
+  router.put('/settings/onboarding-retention', requireRole('administrator'), async (req, res) => {
+    const days = Number(req.body?.days);
+    if (!Number.isFinite(days) || days < 0 || days > 3650) {
+      return res.status(400).json({ ok: false, error: 'That has to be a number of days, 0 to 3650.' });
+    }
+
+    try {
+      const saved = await setOnboardingRetentionDays(days);
+      const { due } = await dueForOnboardingDeletion();
+      // Worth a log line of its own: this is the setting that decides whether
+      // somebody's passport scan is ever deleted.
+      console.log(
+        `[fac-recruit] ${req.admin.email} set onboarding document retention to ` +
+          `${saved} day(s)${saved === 0 ? ' (deletion OFF)' : ''}; ${due.length} due`,
+      );
+      return res.json({ ok: true, days: saved, dueCount: due.length });
+    } catch (error) {
+      console.error('[fac-recruit] onboarding retention update failed:', error.message);
+      return res.status(503).json({ ok: false, error: 'Could not save that.' });
+    }
+  });
+
   /** Flips a feature flag. Spec §2. */
   router.put('/settings/flags/:name', requireRole('administrator'), async (req, res) => {
     if (!FLAGS.includes(req.params.name)) {
       return res.status(404).json({ ok: false, error: 'No such setting.' });
     }
+    /*
+     * Onboarding cannot be switched on without a key.
+     *
+     * Not a style preference: with the flag on and no key, a manager pressing
+     * Selected sends the candidate a Selected email with no document link in
+     * it, and nothing anywhere says why. The switch is the last moment this
+     * can be refused where somebody is present to read the reason -- so it is
+     * refused here, in words naming the variable to set.
+     *
+     * Switching it OFF is always allowed. A degraded feature must never be
+     * impossible to stop.
+     */
+    if (req.params.name === 'recruitment_onboarding' && req.body?.enabled === true) {
+      const problem = onboardKeyProblem();
+      if (problem) {
+        return res.status(409).json({ ok: false, error: problem });
+      }
+    }
+
     try {
       const enabled = await setFlag(req.params.name, req.body?.enabled === true);
       console.log(
@@ -998,6 +1451,199 @@ export function createAdminRouter() {
       client.release();
     }
   });
+
+
+  /**
+   * The post-interview decision: selected, or not.
+   *
+   * Separate from PATCH /applications/:id, which decides the APPLICATION
+   * (invite to interview, or not). This decides the INTERVIEW, after it
+   * happened. Different question, different consequences, so a different
+   * endpoint and a different table rather than a third value on the
+   * application's status.
+   *
+   * Both answers:
+   *   · require the interview to be `attended`. A decision about an interview
+   *     nobody recorded as attended is a decision about something that may not
+   *     have happened.
+   *   · write one row to recruit_onboarding. The unique index on interview_id
+   *     is what stops a double click, or two managers at once, producing two
+   *     decisions — we insert and let the database refuse, rather than
+   *     checking first and racing anyway.
+   *   · record who decided in recruit_audit as well as on the row.
+   *   · queue the candidate's email in the same transaction, so a decision
+   *     that rolls back leaves no email behind, and nobody is decided about in
+   *     silence.
+   *
+   * Selecting mints the document-collection link, but only when all three of
+   * these hold:
+   *
+   *   · the `recruitment_onboarding` flag is on;
+   *   · this ROLE collects documents (lib/onboarding/roles.js — Sales today);
+   *   · ONBOARD_ENCRYPTION_KEY is usable.
+   *
+   * Any one missing and no link is minted, the candidate is still told they
+   * were selected, and the email renders its no-link shape rather than
+   * showing a link that goes nowhere. That is the Phase 0 decision: the gate
+   * is here, where the link is sent, not at the moment somebody presses
+   * Submit with their account number already typed in.
+   *
+   * The key check is belt and braces — Settings refuses to switch the flag on
+   * without one — but this is the code path that would actually write the
+   * data, so it is the one that must not rely on a screen having behaved.
+   */
+  const decideInterview = (selected) => async (req, res) => {
+    /*
+     * Why, when not selecting. Recorded for the team and the audit trail, and
+     * never sent to the candidate — see shared/notSelectedReasons.js.
+     *
+     * An unrecognised code is refused rather than quietly stored: a code the
+     * dropdown no longer offers is a record nobody can read back.
+     */
+    let reasonCode = null;
+    let reasonNote = null;
+    if (!selected) {
+      const asked = typeof req.body?.reason === 'string' ? req.body.reason : NOT_SELECTED_NO_REASON;
+      if (!isNotSelectedReason(asked)) {
+        return res.status(400).json({ ok: false, error: 'That is not a reason we recognise.' });
+      }
+      reasonCode = reasonForStorage(asked);
+      if (asked === 'other') {
+        reasonNote = noteForStorage('other', req.body?.reasonNote);
+        if (!reasonNote) {
+          return res.status(400).json({ ok: false, error: 'Please write the reason, or choose No reason.' });
+        }
+      }
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      // The interview, its applicant, and the attendance gate, in one query.
+      const { rows } = await client.query(
+        `UPDATE recruit_interviews i
+            SET not_selected_reason = $2, not_selected_note = $3
+           FROM recruit_applicants a
+          WHERE i.id = $1 AND a.id = i.applicant_id AND i.status = 'attended'
+         RETURNING i.id AS interview_id, a.id AS applicant_id,
+                   a.full_name, a.email, a.role`,
+        [req.params.id, reasonCode, reasonNote],
+      );
+
+      if (!rows[0]) {
+        await client.query('ROLLBACK');
+        // No such interview, or it is not marked attended. Both mean "your
+        // view is stale", which is what the message should say.
+        return res.status(409).json({
+          ok: false,
+          error: 'That interview is not marked as attended, or no longer exists.',
+        });
+      }
+      const row = rows[0];
+
+      /*
+       * The document link, when this role collects documents and the feature
+       * is on. `tokenDays` is the role's own, so a role with a different
+       * deadline needs no change here.
+       */
+      let onboardToken = null;
+      let onboardHash = null;
+      let onboardDays = null;
+      if (
+        selected &&
+        collectsDocuments(row.role) &&
+        onboardKeyReady() &&
+        (await isEnabled('recruitment_onboarding'))
+      ) {
+        const minted = generateBookingToken();
+        onboardToken = minted.token;
+        onboardHash = minted.hash;
+        onboardDays = tokenDaysFor(row.role);
+      }
+
+      try {
+        await client.query(
+          onboardToken
+            ? `INSERT INTO recruit_onboarding
+                 (interview_id, stage, decided_by, doc_token_hash, doc_token_expires_at)
+               VALUES ($1, $2, $3, $4, $5)`
+            : `INSERT INTO recruit_onboarding (interview_id, stage, decided_by)
+               VALUES ($1, $2, $3)`,
+          // decided_by is null for a bootstrap (env) admin, which carries no
+          // id. The audit row below always has the email either way.
+          onboardToken
+            ? [
+                row.interview_id,
+                'selected',
+                req.admin.id ?? null,
+                onboardHash,
+                tokenExpiry(onboardDays),
+              ]
+            : [row.interview_id, selected ? 'selected' : 'not_selected', req.admin.id ?? null],
+        );
+      } catch (error) {
+        // 23505 is unique_violation: idx_recruit_onboarding_one_per_interview.
+        if (error?.code !== '23505') throw error;
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          ok: false,
+          error: 'That interview has already been decided.',
+        });
+      }
+
+      await client.query(
+        `INSERT INTO recruit_audit (applicant_id, actor_email, action, payload)
+         VALUES ($1, $2, $3, $4)`,
+        [
+          row.applicant_id,
+          req.admin.email,
+          selected ? 'interview_selected' : 'interview_not_selected',
+          // The row holds the current state; the trail holds what was decided
+          // and why at the moment it was decided, which is the question
+          // anybody actually asks later.
+          JSON.stringify({
+            decidedBy: req.admin.email,
+            interviewId: row.interview_id,
+            reason: reasonCode,
+            note: reasonNote,
+            documentLinkSent: Boolean(onboardToken),
+          }),
+        ],
+      );
+
+      await notifyInterviewDecision(client, {
+        applicant: {
+          id: row.applicant_id,
+          full_name: row.full_name,
+          email: row.email,
+          role: row.role,
+        },
+        interviewId: row.interview_id,
+        selected,
+        onboardToken,
+        onboardExpiryDays: onboardDays,
+      });
+
+      await client.query('COMMIT');
+      // Returned once, like a booking token, so a manager can send it by hand
+      // rather than waiting for the queue. Never retrievable again.
+      return res.json({
+        ok: true,
+        stage: selected ? 'selected' : 'not_selected',
+        onboardToken,
+      });
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[fac-recruit] interview decision failed:', error.message);
+      return res.status(503).json({ ok: false, error: 'Could not record that decision.' });
+    } finally {
+      client.release();
+    }
+  };
+
+  router.post('/interviews/:id/select', decideInterview(true));
+  router.post('/interviews/:id/not-select', decideInterview(false));
 
   /**
    * Reissues a booking link.

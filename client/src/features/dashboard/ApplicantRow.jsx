@@ -34,6 +34,33 @@ const INTERVIEW_TONE = {
   cancelled: 'quiet',
 };
 
+/*
+ * The post-interview decision, when one has been taken.
+ *
+ * Only the two Phase 1 stages are reachable today; the rest are declared so
+ * the onboarding phases add no labels here. An unrecognised stage draws
+ * neutral with its own code, which reads as "something new is deployed"
+ * rather than as a blank cell.
+ */
+const HIRE_LABEL = {
+  selected: 'Selected',
+  not_selected: 'Not selected',
+  documents_submitted: 'Documents in',
+  documents_approved: 'Documents approved',
+  contract_sent: 'Contract sent',
+  contract_signed: 'Contract signed',
+  hired: 'Hired',
+};
+const HIRE_TONE = {
+  selected: 'ok',
+  not_selected: 'danger',
+  documents_submitted: 'info',
+  documents_approved: 'info',
+  contract_sent: 'violet',
+  contract_signed: 'violet',
+  hired: 'ok',
+};
+
 const AI_TONE = { clean: 'ok', possible: 'warn', ai_used: 'danger' };
 // A level we do not recognise is not reassuring and not an accusation --
 // it is a fault. Drawn neutral, and labelled "Not checked", so it reads as
@@ -142,6 +169,7 @@ export function ApplicantRow({
   onReissue,
   onAttendance,
   onNotAttended,
+  onHireDecision,
   noShowRebook = false,
   fastSubmitSeconds = 240,
   focus = false,
@@ -387,6 +415,40 @@ export function ApplicantRow({
                 type="button"
                 onClick={() => onDecide(applicant.id, 'declined')}
                 aria-label={`Decline ${applicant.fullName}`}
+                className="grid h-9 w-9 place-items-center rounded-control bg-danger text-white transition-transform hover:scale-105 motion-reduce:hover:scale-100"
+              >
+                <Icon name="close" size={16} strokeWidth={2.6} />
+              </button>
+            </div>
+          ) : applicant.hireStage ? (
+            // A decision has been taken. The badge replaces "Done", which
+            // said nothing about what was decided.
+            <Badge tone={HIRE_TONE[applicant.hireStage] ?? 'quiet'}>
+              {HIRE_LABEL[applicant.hireStage] ?? applicant.hireStage}
+            </Badge>
+          ) : applicant.interviewStatus === 'attended' && applicant.interviewId ? (
+            /*
+             * Attended, and nothing decided yet. Selected / Not Selected take
+             * the place Accept / Decline had, because this is the same
+             * question one stage later -- and the server refuses both unless
+             * the interview really is attended, so these are the only rows
+             * where they can do anything.
+             */
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => onHireDecision?.(applicant, true)}
+                aria-label={`Select ${applicant.fullName}`}
+                title="Selected"
+                className="grid h-9 w-9 place-items-center rounded-control bg-emerald-600 text-white transition-transform hover:scale-105 motion-reduce:hover:scale-100"
+              >
+                <Icon name="check" size={16} strokeWidth={2.6} />
+              </button>
+              <button
+                type="button"
+                onClick={() => onHireDecision?.(applicant, false)}
+                aria-label={`Do not select ${applicant.fullName}`}
+                title="Not selected"
                 className="grid h-9 w-9 place-items-center rounded-control bg-danger text-white transition-transform hover:scale-105 motion-reduce:hover:scale-100"
               >
                 <Icon name="close" size={16} strokeWidth={2.6} />

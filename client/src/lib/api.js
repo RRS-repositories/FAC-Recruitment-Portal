@@ -109,6 +109,37 @@ export const rescheduleBooking = (token, startsAt) =>
 export const cancelBooking = (token) =>
   request(`/recruit/book/${encodeURIComponent(token)}/cancel`, { method: 'POST' });
 
+/* ── Onboarding documents ─────────────────────────────────────────────────
+ * The same arrangement as booking above, and for the same reason: a tokenised
+ * page a selected candidate reaches from an email, with no account behind it.
+ * The token stays in the path.
+ */
+
+/**
+ * What the form needs to draw itself.
+ *
+ * The fields, their labels and the accepted file types all come from the
+ * server, so the form and the values the server accepts cannot drift apart.
+ */
+export const fetchOnboarding = (token) =>
+  request(`/recruit/onboard/${encodeURIComponent(token)}`);
+
+/**
+ * The submission: the ID document and the role's bank fields, in one request.
+ *
+ * Multipart, like the application, so it cannot half-succeed with the bank
+ * details stored and the ID lost. `fields` is passed through as the server
+ * named them — the client never hardcodes which fields a role asks for.
+ */
+export function submitOnboarding({ token, fields, idDocument, captchaToken }) {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(fields ?? {})) form.set(key, value ?? '');
+  if (idDocument) form.set('idDocument', idDocument, idDocument.name);
+  if (captchaToken) form.set('captchaToken', captchaToken);
+
+  return request(`/recruit/onboard/${encodeURIComponent(token)}`, { method: 'POST', body: form });
+}
+
 /* ── Admin ────────────────────────────────────────────────────────────────
  * The token is held in sessionStorage rather than localStorage: it should not
  * outlive the browser session, and an admin who closes the tab should be
@@ -194,6 +225,24 @@ export const adminDecide = (id, status, why) =>
   });
 
 /**
+ * The decision after the interview: selected, or not.
+ *
+ * Takes the INTERVIEW's id, not the applicant's — the decision is about the
+ * interview that was attended, which is also why the server refuses it for an
+ * interview that is not marked attended.
+ *
+ * `why` is only meaningful when not selecting — `{ reason, reasonNote }`,
+ * where the note is used only when the reason is 'other'. The reason is
+ * recorded for the team and never sent to the candidate.
+ */
+export const adminInterviewDecision = (interviewId, selected, why) =>
+  request(`/recruit/admin/interviews/${interviewId}/${selected ? 'select' : 'not-select'}`, {
+    method: 'POST',
+    body: !selected && why ? { reason: why.reason, reasonNote: why.reasonNote } : {},
+    headers: withAuth(),
+  });
+
+/**
  * A fresh booking link for an accepted applicant.
  *
  * The previous one stops working — which is the point when the reason for
@@ -204,6 +253,81 @@ export const adminReissueLink = (id) =>
     method: 'POST',
     headers: withAuth(),
   });
+
+/**
+ * The onboarding pipeline: everyone past the interview, and the counts.
+ *
+ * `stage` narrows to one step; anything the server does not recognise is
+ * ignored rather than refused, so a stale bookmark still loads.
+ */
+export const adminOnboarding = (stage) =>
+  request(`/recruit/admin/onboarding${stage ? `?stage=${encodeURIComponent(stage)}` : ''}`, {
+    headers: withAuth(),
+  });
+
+/**
+ * One candidate's record, including their bank details in full.
+ *
+ * Separate from the list on purpose: the list never carries bank details or
+ * the document key, so opening one person's record is a deliberate act and
+ * the server logs it as one.
+ */
+export const adminOnboardingRecord = (id) =>
+  request(`/recruit/admin/onboarding/${encodeURIComponent(id)}`, { headers: withAuth() });
+
+/** The documents are good; let whatever comes next proceed. */
+export const adminApproveDocs = (id) =>
+  request(`/recruit/admin/onboarding/${encodeURIComponent(id)}/approve-docs`, {
+    method: 'POST',
+    headers: withAuth(),
+  });
+
+/**
+ * Ask for the documents again, with a reason the candidate reads.
+ *
+ * The server mints a new link, which is what kills the old one, and emails it
+ * with this reason quoted.
+ */
+export const adminRequestResubmit = (id, reason) =>
+  request(`/recruit/admin/onboarding/${encodeURIComponent(id)}/resubmit-docs`, {
+    method: 'POST',
+    headers: withAuth(),
+    body: { reason },
+  });
+
+/**
+ * The ID document, downloaded like the CV: it needs the auth header, so it
+ * cannot be a plain link.
+ *
+ * The server sends it as an attachment with an opaque type, so the manager's
+ * browser is never asked to interpret a candidate's file. The extension comes
+ * from the stored MIME type here rather than from anything the candidate
+ * named the file.
+ */
+export async function adminDownloadIdDocument(id, mime) {
+  const response = await fetch(
+    `/api/recruit/admin/onboarding/${encodeURIComponent(id)}/document`,
+    { headers: withAuth() },
+  );
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new ApiError(payload.error || 'Could not download that document.', {
+      status: response.status,
+      payload,
+    });
+  }
+
+  const EXT = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png' };
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `id-document.${EXT[mime] ?? 'bin'}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
 
 /**
  * Every email the portal can send, rendered from sample data.
@@ -292,6 +416,19 @@ export const adminSetRetention = (months) =>
   request('/recruit/admin/settings/retention', {
     method: 'PUT',
     body: { months },
+    headers: withAuth(),
+  });
+
+/**
+ * How long a not-selected candidate's ID and bank details are kept.
+ *
+ * Days, not months — the decided period is 30 days, and expressing that in
+ * months would mean rounding a deletion deadline. 0 switches deletion off.
+ */
+export const adminSetOnboardingRetention = (days) =>
+  request('/recruit/admin/settings/onboarding-retention', {
+    method: 'PUT',
+    body: { days },
     headers: withAuth(),
   });
 

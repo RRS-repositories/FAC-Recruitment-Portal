@@ -24,6 +24,20 @@ export const FLAGS = [
   // "Not attended" -> one final re-book (recruit_015). Off until the email
   // wording has been approved on the templates screen.
   'recruitment_noshow_rebook',
+  /*
+   * Collecting a selected candidate's ID and bank details (recruit_020).
+   *
+   * Like recruitment_ai_review, the flag is not enough on its own: it also
+   * needs ONBOARD_ENCRYPTION_KEY, because the bank details are stored
+   * encrypted and there is no plaintext fallback. Settings refuses the switch
+   * and says why when the key is absent.
+   *
+   * That is deliberately the gate: with this off, Selected still works and
+   * still emails the candidate -- the email simply carries no document link.
+   * So nobody is ever shown a form their details cannot be protected in, and
+   * no submission is refused after they have typed it all in.
+   */
+  'recruitment_onboarding',
 ];
 
 export const flagKey = (name) => `flags.${name}`;
