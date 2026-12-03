@@ -7,6 +7,12 @@ import { createApplicationsRouter } from './routes/applications.js';
 import { createBookingRouter } from './routes/booking.js';
 import { createOnboardRouter } from './routes/onboard.js';
 import { createAdminRouter } from './routes/admin.js';
+import { createContractsAdminRouter } from './routes/contracts.js';
+import { createContractSignRouter } from './routes/contractSign.js';
+import { createOnboardingContractsRouter } from './routes/onboardingContracts.js';
+import { setContractConverter } from './lib/contracts/converter.js';
+import { registerContractDelivery } from './lib/contracts/delivery.js';
+import { registerOnboardingContracts } from './lib/contracts/onboardingLink.js';
 // Imported for its side effects: registering every email template, so a queued
 // row can never find its template missing.
 import './templates/index.js';
@@ -30,8 +36,12 @@ import './templates/index.js';
  *
  * Health is mounted here too, at `/health`, so a merged deployment can check
  * recruitment is alive without asking the host about itself.
+ *
+ * `convertDocxToPdf` is optional: the host's DOCX → PDF converter, for
+ * contracts. The CRM passes its OnlyOffice one. Without it, everything else
+ * works exactly as before and the Contracts screen says PDFs are unavailable.
  */
-export function createRecruitRouter({ pool, ipSalt = process.env.IP_HASH_SALT } = {}) {
+export function createRecruitRouter({ pool, ipSalt = process.env.IP_HASH_SALT, convertDocxToPdf } = {}) {
   // Without a salt the stored IP hashes would be reversible with a rainbow
   // table, which defeats the point of hashing them at all.
   if (!ipSalt) {
@@ -41,6 +51,11 @@ export function createRecruitRouter({ pool, ipSalt = process.env.IP_HASH_SALT } 
   // Given a pool, use it. Given none, lib/db.js builds its own from PG* on
   // first use, which is how the standalone server still works.
   if (pool) adoptPool(pool);
+  if (convertDocxToPdf) setContractConverter(convertDocxToPdf);
+  // The signed-copy and manager emails. Keyed, so mounting twice registers once.
+  registerContractDelivery();
+  // A contract sent from onboarding moves the hire's stage as it goes.
+  registerOnboardingContracts();
 
   const router = express.Router();
 
@@ -50,6 +65,12 @@ export function createRecruitRouter({ pool, ipSalt = process.env.IP_HASH_SALT } 
   router.use('/applications', createApplicationsRouter({ ipSalt }));
   router.use('/book', createBookingRouter());
   router.use('/onboard', createOnboardRouter());
+  // The candidate's contract link. Public; the token is the credential.
+  router.use('/contract', createContractSignRouter());
+  // Ahead of /admin, with its own sign-in check: a more specific mount must
+  // not depend on the general admin router having run first.
+  router.use('/admin/contracts/onboarding', createOnboardingContractsRouter());
+  router.use('/admin/contracts', createContractsAdminRouter());
   router.use('/admin', createAdminRouter());
 
   return router;

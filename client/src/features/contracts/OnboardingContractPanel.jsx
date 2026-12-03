@@ -1,0 +1,218 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Button } from '@/components/ui/Button';
+import { Badge } from '@/components/ui/Badge';
+import { Icon } from '@/components/ui/Icon';
+import { adminContractsSetup, adminMarkHired, adminOnboardingContracts, adminSendOnboardingContract } from '@/lib/api';
+import { formatDate, formatDateTime } from '@/lib/format';
+import { NewContractForm } from './NewContractModal';
+import { STATUS, readinessProblems } from './contractFields';
+
+/**
+ * The contract section of a hire's onboarding record.
+ *
+ *   documents in        -> "Approve & send contract" (one step: both or neither)
+ *   documents approved  -> "Send contract"
+ *   contract signed     -> "Mark as hired"
+ *
+ * and, whatever the stage, the hire's latest contract with a way into it on
+ * the Contracts page (resend, withdraw, files).
+ *
+ * Self-contained on purpose: the onboarding dialog gives it the record and a
+ * refresh callback, and nothing else in that dialog had to change. The send
+ * form is the Contracts page's own, shown inline -- a dialog inside a dialog
+ * would fight over Escape and focus -- with the email fixed to the
+ * applicant's.
+ */
+
+const STAGES = new Set(['documents_submitted', 'documents_approved', 'contract_sent', 'contract_signed', 'hired']);
+
+/**
+ * While the link is on screen, the dialog around this must not close: the
+ * link is shown once. Escape and backdrop clicks are stopped at the window,
+ * before the dialog's own listeners see them.
+ */
+function useHoldOpen(active) {
+  useEffect(() => {
+    if (!active) return undefined;
+    const onKey = (event) => {
+      if (event.key === 'Escape') event.stopPropagation();
+    };
+    const onDown = (event) => {
+      if (event.target instanceof Element && event.target.getAttribute('role') === 'dialog') event.stopPropagation();
+    };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('mousedown', onDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('mousedown', onDown, true);
+    };
+  }, [active]);
+}
+
+export function OnboardingContractPanel({ record, onChanged }) {
+  const id = record?.id;
+  const relevant = STAGES.has(record?.stage);
+
+  const [data, setData] = useState(null);
+  const [setup, setSetup] = useState(null);
+  const [error, setError] = useState('');
+  const [composing, setComposing] = useState(false);
+  const [hold, setHold] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useHoldOpen(hold);
+
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const [hire, settings] = await Promise.all([adminOnboardingContracts(id), adminContractsSetup()]);
+      setData(hire);
+      setSetup(settings);
+    } catch (failure) {
+      setError(failure.message);
+    }
+  }, [id]);
+
+  // Reloaded when the stage changes underneath (Approve documents pressed).
+  useEffect(() => {
+    if (relevant && id && !composing) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, record?.stage, relevant]);
+
+  const heading = (
+    <h3 id="hire-contract-heading" className="mb-3 text-[0.8rem] font-bold uppercase tracking-[0.05em] text-ink">
+      Contract
+    </h3>
+  );
+
+  // Before the documents are in there is nothing to send yet.
+  if (!relevant) {
+    return (
+      <section className="mt-6" aria-labelledby="hire-contract-heading">
+        {heading}
+        <p className="text-[0.88rem] text-muted">Not sent. A contract can be sent once the documents are in.</p>
+      </section>
+    );
+  }
+
+  const latest = data?.contracts?.[0] ?? null;
+  const next = data?.next ?? null;
+  const notReady = setup?.readiness?.converter || setup?.readiness?.evidence;
+  const blockers = readinessProblems(setup?.readiness).filter((p) => p.tone !== 'warn');
+  const canSend = setup?.canSend && !notReady;
+  const approve = next === 'approve_and_send';
+
+  const finish = async () => {
+    setComposing(false);
+    setHold(false);
+    await load();
+    await onChanged?.();
+  };
+
+  const hire = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await adminMarkHired(id);
+      await finish();
+    } catch (failure) {
+      setError(failure.message);
+      if (failure.status === 409) await load();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const status = latest ? STATUS[latest.status] ?? { label: latest.status, tone: 'quiet' } : null;
+
+  return (
+    <section className="mt-6" aria-labelledby="hire-contract-heading">
+      {heading}
+
+      {error ? (
+        <p role="alert" className="mt-2 rounded-panel bg-red-50 px-4 py-3 text-[0.86rem] font-semibold text-danger">
+          {error}
+        </p>
+      ) : null}
+
+      {!data && !error ? <p className="mt-2 text-[0.86rem] text-muted">Loading…</p> : null}
+
+      {latest ? (
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[0.86rem] text-body">
+          <Badge tone={status.tone}>{status.label}</Badge>
+          <span>
+            {latest.signed_at
+              ? `Signed ${formatDateTime(latest.signed_at)}`
+              : latest.withdrawn_at
+                ? `Withdrawn ${formatDateTime(latest.withdrawn_at)}`
+                : `Sent ${formatDateTime(latest.sent_at)}`}
+          </span>
+          {latest.commencement_date ? (
+            <span className="text-muted">Starts {formatDate(`${latest.commencement_date}T12:00:00Z`)}</span>
+          ) : null}
+          <Link
+            to={`/admin/contracts?contract=${encodeURIComponent(latest.id)}`}
+            className="inline-flex min-h-[44px] items-center gap-1 font-semibold text-violet-deep underline-offset-2 hover:underline"
+          >
+            Open contract #{latest.id}
+            <Icon name="arrowRight" size={14} aria-hidden="true" />
+          </Link>
+        </div>
+      ) : data && !composing && (next === 'send' || next === 'approve_and_send') ? (
+        <p className="mt-2 text-[0.86rem] text-muted">No contract sent yet.</p>
+      ) : null}
+
+      {data?.reason && (record.stage === 'documents_submitted' || record.stage === 'documents_approved') ? (
+        <p className="mt-2 text-[0.86rem] text-muted">{data.reason}</p>
+      ) : null}
+
+      {data && (next === 'send' || approve) && !composing
+        ? blockers.map((p) => (
+          <p key={p.text} className="mt-2 rounded-panel border-l-4 border-amber-400 bg-amber-50 px-4 py-3 text-[0.84rem] text-body">
+            {p.text}
+          </p>
+        ))
+        : null}
+
+      {data && setup && !setup.canSend && (next === 'send' || approve) ? (
+        <p className="mt-2 text-[0.84rem] text-muted">Contracts are sent from a named account. Sign in with your own to send one.</p>
+      ) : null}
+
+      {composing && setup ? (
+        <div className="mt-3 rounded-panel border border-line p-4">
+          <NewContractForm
+            setup={setup}
+            titleId="hire-contract-form-title"
+            title={approve ? 'Approve documents & send contract' : 'Send contract'}
+            sendLabel={approve ? 'Approve documents & send' : 'Send to candidate'}
+            prefill={{ contractor_name: record.fullName ?? '', contractor_email: record.email ?? '' }}
+            locked={['contractor_email']}
+            sendWith={(_templateKey, fields) => adminSendOnboardingContract(id, fields, { approve })}
+            onHoldChange={setHold}
+            // The record behind moves on at once (its own Approve button
+            // goes); this form stays mounted, so the link stays on screen.
+            onSent={() => onChanged?.()}
+            onClose={finish}
+          />
+        </div>
+      ) : (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {(next === 'send' || approve) && canSend ? (
+            <Button size="sm" onClick={() => setComposing(true)}>
+              <Icon name="file" size={15} aria-hidden="true" />
+              {approve ? 'Approve & send contract' : 'Send contract'}
+            </Button>
+          ) : null}
+          {next === 'hire' && setup?.canSend ? (
+            <Button size="sm" onClick={hire} disabled={busy}>
+              <Icon name="check" size={15} aria-hidden="true" />
+              {busy ? 'Saving…' : 'Mark as hired'}
+            </Button>
+          ) : null}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export default OnboardingContractPanel;

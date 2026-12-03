@@ -540,4 +540,143 @@ export async function adminVoiceNote(id) {
 }
 export const apiHealth = () => request('/health');
 
+/* ── Contracts ────────────────────────────────────────────────────────────
+ * The manager's side of the Contract for Services. Built standalone: none of
+ * this touches onboarding until the two are connected in a later phase.
+ *
+ * The candidate's link is returned once, by send and by resend, and is never
+ * readable again -- the server keeps only its hash.
+ */
+const CONTRACTS = '/recruit/admin/contracts';
+
+/** A PDF that needs the auth header, as a Blob. Errors keep their payload. */
+async function contractBlob(path, { method = 'GET', body } = {}) {
+  let response;
+  try {
+    response = await fetch(`/api${CONTRACTS}${path}`, {
+      method,
+      headers: withAuth(body ? { 'Content-Type': 'application/json' } : {}),
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new ApiError(FRIENDLY[0], { status: 0 });
+  }
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new ApiError(payload.error || FRIENDLY[response.status] || 'Could not open that contract.', {
+      status: response.status,
+      payload,
+    });
+  }
+  return response.blob();
+}
+
+/** Templates, saved defaults, field rules, and what is not ready yet. */
+export const adminContractsSetup = () => request(`${CONTRACTS}/setup`, { headers: withAuth() });
+
+export function adminContracts({ filter, q, page = 1 } = {}) {
+  const params = new URLSearchParams();
+  if (filter) params.set('filter', filter);
+  if (q) params.set('q', q);
+  if (page > 1) params.set('page', String(page));
+  const query = params.toString();
+  return request(`${CONTRACTS}${query ? `?${query}` : ''}`, { headers: withAuth() });
+}
+
+export const adminContract = (id) =>
+  request(`${CONTRACTS}/${encodeURIComponent(id)}`, { headers: withAuth() });
+
+/** The rendered PDF for these fields. Nothing is stored. */
+export const adminContractPreview = (templateKey, fields) =>
+  contractBlob('/preview', { method: 'POST', body: { templateKey, fields } });
+
+export const adminSendContract = (templateKey, fields) =>
+  request(CONTRACTS, { method: 'POST', body: { templateKey, fields }, headers: withAuth() });
+
+export const adminWithdrawContract = (id, reason) =>
+  request(`${CONTRACTS}/${encodeURIComponent(id)}/withdraw`, {
+    method: 'POST',
+    body: { reason },
+    headers: withAuth(),
+  });
+
+/** A fresh link (the old one stops working) and a new email. */
+export const adminResendContract = (id) =>
+  request(`${CONTRACTS}/${encodeURIComponent(id)}/resend`, { method: 'POST', headers: withAuth() });
+
+/** Re-hash the contract's stored files against their recorded hashes. */
+export const adminVerifyContract = (id) =>
+  request(`${CONTRACTS}/${encodeURIComponent(id)}/verify`, { method: 'POST', headers: withAuth() });
+
+/** The stored PDF, checked against its recorded hash by the server. */
+export const adminContractPdf = (id, which = 'unsigned') =>
+  contractBlob(`/${encodeURIComponent(id)}/pdf${which === 'signed' ? '?which=signed' : ''}`);
+
+export const adminContractSettings = (template = 'sales_sa') =>
+  request(`${CONTRACTS}/settings?template=${encodeURIComponent(template)}`, { headers: withAuth() });
+
+/* ── A hire's contract, from their onboarding record ──────────────────── */
+const HIRE_CONTRACTS = `${CONTRACTS}/onboarding`;
+
+/** Each hire's latest contract, keyed by onboarding id: the onboarding list's columns. */
+export const adminLatestOnboardingContracts = (onboardingIds) =>
+  request(`${HIRE_CONTRACTS}?ids=${encodeURIComponent(onboardingIds.join(','))}`, { headers: withAuth() });
+
+/** The hire, what can be done next, and their contracts so far. */
+export const adminOnboardingContracts = (onboardingId) =>
+  request(`${HIRE_CONTRACTS}/${encodeURIComponent(onboardingId)}`, { headers: withAuth() });
+
+/** Send the hire's contract; with `approve`, approve their documents in the same step. */
+export const adminSendOnboardingContract = (onboardingId, fields, { approve = false } = {}) =>
+  request(`${HIRE_CONTRACTS}/${encodeURIComponent(onboardingId)}/send`, {
+    method: 'POST',
+    body: { fields, approve },
+    headers: withAuth(),
+  });
+
+export const adminMarkHired = (onboardingId) =>
+  request(`${HIRE_CONTRACTS}/${encodeURIComponent(onboardingId)}/hired`, { method: 'POST', headers: withAuth() });
+
+/* ── The candidate's contract link ────────────────────────────────────────
+ * Public: the token in the link is the only credential. Errors carry a code
+ * in `payload.error` ('unavailable', 'signature_rejected', ...) and the
+ * sentence to show in `payload.message`.
+ */
+const SIGNING = '/recruit/contract';
+
+export const fetchContractForSigning = (token) => request(`${SIGNING}/${encodeURIComponent(token)}`);
+
+/** The contract as sent, as bytes for the viewer. */
+export async function fetchContractPdf(token) {
+  let response;
+  try {
+    response = await fetch(`/api${SIGNING}/${encodeURIComponent(token)}/pdf`);
+  } catch {
+    throw new ApiError(FRIENDLY[0], { status: 0 });
+  }
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new ApiError(payload.message || 'The contract could not be loaded.', { status: response.status, payload });
+  }
+  return response.arrayBuffer();
+}
+
+/** Plain links, so the browser downloads them itself -- also the accessible way to read the PDF. */
+export const contractPdfUrl = (token) => `/api${SIGNING}/${encodeURIComponent(token)}/pdf?download=1`;
+export const signedCopyUrl = (downloadToken) => `/api${SIGNING}/copy/${encodeURIComponent(downloadToken)}`;
+
+export const signContractByToken = (token, { signatureImage, consent }) =>
+  request(`${SIGNING}/${encodeURIComponent(token)}/sign`, {
+    method: 'POST',
+    body: { signatureImage, consent: consent === true },
+  });
+
+/** One section: 'company', 'signatory' or 'terms'. Administrators only. */
+export const adminSaveContractSettings = (section, values, templateKey) =>
+  request(`${CONTRACTS}/settings/${encodeURIComponent(section)}`, {
+    method: 'PUT',
+    body: { values, templateKey },
+    headers: withAuth(),
+  });
+
 export default request;

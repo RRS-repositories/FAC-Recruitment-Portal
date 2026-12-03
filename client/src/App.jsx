@@ -28,10 +28,13 @@ const TemplatesPage = lazy(() => import('@/pages/TemplatesPage'));
 const SettingsPage = lazy(() => import('@/pages/SettingsPage'));
 const CalendarPage = lazy(() => import('@/pages/CalendarPage'));
 const OnboardingPage = lazy(() => import('@/pages/OnboardingPage'));
+const ContractsPage = lazy(() => import('@/pages/ContractsPage'));
 // The candidate's own document page, which is a different thing from the
 // manager's pipeline above despite the neighbouring name: OnboardPage is
 // public and tokenised, OnboardingPage sits behind /admin.
 const OnboardPage = lazy(() => import('@/pages/OnboardPage'));
+// The candidate's contract link. Its own chunk: it carries pdf.js.
+const ContractSignPage = lazy(() => import('@/pages/ContractSignPage'));
 const BookingPage = lazy(() => import('@/pages/BookingPage'));
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'));
 const PrivacyPage = lazy(() => import('@/pages/PrivacyPage'));
@@ -115,6 +118,8 @@ export default function App() {
             which lost its prefix. It would not. */}
         <Route path="/onboard/:token" element={split(OnboardPage)} />
         <Route path="/recruitment/onboard/:token" element={split(OnboardPage)} />
+        <Route path="/contract/:token" element={split(ContractSignPage)} />
+        <Route path="/recruitment/contract/:token" element={split(ContractSignPage)} />
 
         <Route path="/admin" element={split(DashboardPage)} />
         {/* The same applicants page, one role at a time — the per-role links in
@@ -125,6 +130,7 @@ export default function App() {
         <Route path="/admin/templates" element={split(TemplatesPage)} />
         <Route path="/admin/calendar" element={split(CalendarPage)} />
         <Route path="/admin/onboarding" element={split(OnboardingPage)} />
+        <Route path="/admin/contracts" element={split(ContractsPage)} />
         <Route path="/admin/settings" element={split(SettingsPage)} />
 
         {/* The shapes these pages used to have. Kept working rather than

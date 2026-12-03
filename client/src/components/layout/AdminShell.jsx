@@ -29,6 +29,7 @@ const NAV = [
   { key: 'applicants', to: '/admin', label: 'Applicants', icon: 'users', children: roleNavItems(ROLES) },
   { key: 'calendar', to: '/admin/calendar', label: 'Calendar', icon: 'calendar' },
   { key: 'onboarding', to: '/admin/onboarding', label: 'Onboarding', icon: 'briefcase' },
+  { key: 'contracts', to: '/admin/contracts', label: 'Contracts', icon: 'file' },
   { key: 'templates', to: '/admin/templates', label: 'Emails', icon: 'mail' },
   { key: 'settings', to: '/admin/settings', label: 'Settings', icon: 'settings' },
 ];

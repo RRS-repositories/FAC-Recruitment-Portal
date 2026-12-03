@@ -1,0 +1,213 @@
+import { pool } from '../db.js';
+import { readEvidence } from './evidenceStore.js';
+import { contractTemplate } from './templates.js';
+
+/**
+ * What the manager's Contracts screen reads: the list, one contract with its
+ * timeline, and the stored PDF.
+ *
+ * ── "Expired" between sweeps ───────────────────────────────────────────────
+ *
+ * The expiry sweep (sweeps.js) moves a contract to status 'expired', but only
+ * every few minutes. Until it runs, a link can be out of date while the row
+ * still says 'sent'. The list therefore shows the EFFECTIVE status -- a live status
+ * whose link has run out reads as expired -- so the screen never claims a
+ * contract is waiting on a link that no longer works. Signing already
+ * refuses an expired link on its own.
+ */
+
+export const PAGE_SIZE = 25;
+
+/** The filters the screen offers. 'unsigned' is sent + viewed with a working link. */
+export const LIST_FILTERS = Object.freeze(['unsigned', 'sent', 'viewed', 'signed', 'expired', 'withdrawn']);
+
+const EFFECTIVE = `CASE WHEN c.status IN ('sent', 'viewed') AND c.token_expires_at <= now() THEN 'expired' ELSE c.status END`;
+
+/**
+ * One page of contracts, newest first, plus a count for every filter.
+ *
+ * @param {{ filter?: string, q?: string, page?: number }} opts
+ */
+export async function listContracts({ filter = null, q = '', page = 1 } = {}, db = pool) {
+  const where = [];
+  const params = [];
+  if (filter === 'unsigned') where.push(`${EFFECTIVE} IN ('sent', 'viewed')`);
+  else if (LIST_FILTERS.includes(filter)) {
+    params.push(filter);
+    where.push(`${EFFECTIVE} = $${params.length}`);
+  }
+  const search = String(q ?? '').trim().slice(0, 120);
+  if (search) {
+    params.push(`%${search.replace(/[\\%_]/g, (m) => `\\${m}`)}%`);
+    where.push(`(c.candidate_name ILIKE $${params.length} OR c.candidate_email ILIKE $${params.length})`);
+  }
+  const pageNo = Math.max(1, Math.min(10_000, Number.parseInt(page, 10) || 1));
+  params.push(PAGE_SIZE, (pageNo - 1) * PAGE_SIZE);
+
+  const [{ rows }, { rows: countRows }] = await Promise.all([
+    db.query(
+      `SELECT c.id, c.candidate_name, c.candidate_email, c.template_key, c.onboarding_id,
+              ${EFFECTIVE} AS status, c.sent_at, c.first_viewed_at, c.signed_at, c.withdrawn_at,
+              c.token_expires_at, a.email AS sent_by_email, a.full_name AS sent_by_name,
+              count(*) OVER () AS total
+         FROM recruit_contracts c
+         LEFT JOIN recruit_admins a ON a.id = c.sent_by
+        ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+        ORDER BY c.sent_at DESC, c.id DESC
+        LIMIT $${params.length - 1} OFFSET $${params.length}`,
+      params,
+    ),
+    db.query(`SELECT ${EFFECTIVE} AS status, count(*)::int AS n FROM recruit_contracts c GROUP BY 1`),
+  ]);
+
+  const counts = Object.fromEntries(['sent', 'viewed', 'signed', 'expired', 'withdrawn'].map((s) => [s, 0]));
+  for (const r of countRows) counts[r.status] = r.n;
+  counts.unsigned = counts.sent + counts.viewed;
+  counts.all = counts.unsigned + counts.signed + counts.expired + counts.withdrawn;
+
+  return {
+    page: pageNo,
+    pageSize: PAGE_SIZE,
+    total: Number(rows[0]?.total ?? 0),
+    counts,
+    contracts: rows.map(({ total, ...row }) => ({
+      ...row,
+      id: String(row.id),
+      template_label: contractTemplate(row.template_key)?.label ?? row.template_key,
+    })),
+  };
+}
+
+/**
+ * One contract: what was sent (the frozen fields), its timeline, and what
+ * became of its emails. No token, no hashes beyond the document's own.
+ */
+export async function getContract(contractId, db = pool) {
+  const id = String(contractId ?? '');
+  if (!/^[1-9][0-9]{0,18}$/.test(id)) return null;
+
+  const [{ rows }, { rows: events }, { rows: emails }] = await Promise.all([
+    db.query(
+      `SELECT c.id, c.onboarding_id, c.template_key, c.template_version, c.fields,
+              c.candidate_name, c.candidate_email, c.status AS stored_status, ${EFFECTIVE} AS status,
+              c.unsigned_pdf_sha256, c.signed_pdf_sha256, c.signed_pdf_key IS NOT NULL AS has_signed_pdf,
+              c.token_expires_at, c.sent_at, c.first_viewed_at, c.signed_at,
+              c.withdrawn_at, c.withdraw_reason,
+              sender.email AS sent_by_email, sender.full_name AS sent_by_name,
+              withdrawer.email AS withdrawn_by_email
+         FROM recruit_contracts c
+         LEFT JOIN recruit_admins sender ON sender.id = c.sent_by
+         LEFT JOIN recruit_admins withdrawer ON withdrawer.id = c.withdrawn_by
+        WHERE c.id = $1`,
+      [id],
+    ),
+    db.query(
+      `SELECT e.event, e.actor, e.detail, e.created_at, a.email AS actor_email
+         FROM recruit_contract_events e
+         LEFT JOIN recruit_admins a ON a.id = e.actor_admin_id
+        WHERE e.contract_id = $1
+        ORDER BY e.created_at, e.id`,
+      [id],
+    ),
+    // The emails this contract caused, by their dedupe key. Delivery state
+    // is shown as it is -- queued, sent, or cancelled and why -- because
+    // "we sent it" and "it was queued while notifications were off" look
+    // identical from the outside.
+    db.query(
+      `SELECT template, created_at, send_after, sent_at, cancelled_at, last_error, attempts
+         FROM recruit_outbox
+        WHERE dedupe_key LIKE $1
+        ORDER BY created_at`,
+      [`contract:${id}:%`],
+    ),
+  ]);
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    ...row,
+    id: String(row.id),
+    template_label: contractTemplate(row.template_key)?.label ?? row.template_key,
+    events,
+    emails,
+  };
+}
+
+/**
+ * Every contract sent from one hire's onboarding record, newest first --
+ * what the onboarding panel shows. A handful per hire, on its own index.
+ */
+export async function contractsForOnboarding(onboardingId, db = pool) {
+  const { rows } = await db.query(
+    `SELECT c.id, ${EFFECTIVE} AS status, c.status AS stored_status, c.sent_at, c.first_viewed_at,
+            c.signed_at, c.withdrawn_at, c.token_expires_at, c.fields ->> 'commencement_date' AS commencement_date,
+            a.email AS sent_by_email
+       FROM recruit_contracts c
+       LEFT JOIN recruit_admins a ON a.id = c.sent_by
+      WHERE c.onboarding_id = $1
+      ORDER BY c.sent_at DESC, c.id DESC
+      LIMIT 20`,
+    [onboardingId],
+  );
+  return rows.map((r) => ({ ...r, id: String(r.id) }));
+}
+
+/**
+ * The latest contract of each of these hires, keyed by onboarding id -- what
+ * the onboarding list's Contract and Start date columns show. One query for
+ * the whole page, on the onboarding index.
+ */
+export async function latestContractsFor(onboardingIds, db = pool) {
+  if (!onboardingIds.length) return {};
+  const { rows } = await db.query(
+    `SELECT DISTINCT ON (c.onboarding_id)
+            c.onboarding_id, c.id, ${EFFECTIVE} AS status, c.sent_at, c.signed_at,
+            c.fields ->> 'commencement_date' AS commencement_date
+       FROM recruit_contracts c
+      WHERE c.onboarding_id = ANY($1::uuid[])
+      ORDER BY c.onboarding_id, c.sent_at DESC, c.id DESC`,
+    [onboardingIds],
+  );
+  return Object.fromEntries(rows.map(({ onboarding_id: key, ...r }) => [key, { ...r, id: String(r.id) }]));
+}
+
+/**
+ * A stored PDF, checked against the hash the database recorded. Tampered or
+ * missing bytes are refused, never served.
+ *
+ * @param {'unsigned'|'signed'} which
+ * @returns {Promise<{ ok: true, buffer: Buffer, fileName: string } | { ok: false, reason: string }>}
+ */
+export async function readContractPdf(contractId, which = 'unsigned', db = pool) {
+  const id = String(contractId ?? '');
+  if (!/^[1-9][0-9]{0,18}$/.test(id)) return { ok: false, reason: 'not_found' };
+  const { rows } = await db.query(
+    `SELECT unsigned_pdf_key, unsigned_pdf_sha256, signed_pdf_key, signed_pdf_sha256
+       FROM recruit_contracts WHERE id = $1`,
+    [id],
+  );
+  const row = rows[0];
+  if (!row) return { ok: false, reason: 'not_found' };
+  const key = which === 'signed' ? row.signed_pdf_key : row.unsigned_pdf_key;
+  const sha = which === 'signed' ? row.signed_pdf_sha256 : row.unsigned_pdf_sha256;
+  if (!key) return { ok: false, reason: 'not_found' };
+  const read = await readEvidence({ key, expectedSha256: sha });
+  if (!read.ok) return { ok: false, reason: read.reason };
+  // A number, never a name: the file name is not a list of who signed.
+  return { ok: true, buffer: read.buffer, fileName: `contract-${id}${which === 'signed' ? '-signed' : ''}.pdf` };
+}
+
+/**
+ * A manager looked at, or checked, a contract. Appended to its timeline so
+ * the record says who opened a signed contract and when -- the CRM keeps the
+ * same trail for agreements. Only a named account is recorded (the events
+ * table requires a manager to have an id); the setup login leaves no row.
+ */
+export async function recordManagerEvent(contractId, event, adminId, detail = null, db = pool) {
+  if (!Number.isInteger(adminId)) return false;
+  await db.query(
+    `INSERT INTO recruit_contract_events (contract_id, event, actor, actor_admin_id, detail)
+     SELECT id, $2, 'manager', $3, $4::jsonb FROM recruit_contracts WHERE id = $1`,
+    [String(contractId), event, adminId, detail === null ? null : JSON.stringify(detail)],
+  );
+  return true;
+}

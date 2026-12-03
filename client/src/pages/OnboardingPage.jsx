@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { OnboardingDetail } from '@/features/dashboard/OnboardingDetail';
 import { Pill, RoleLine } from '@/features/dashboard/onboardingUi';
-import { adminOnboarding } from '@/lib/api';
+import { adminLatestOnboardingContracts, adminOnboarding } from '@/lib/api';
 import { EmailLink } from '@/features/email/compose';
 import { formatDate } from '@/lib/format';
 import { usePageMeta } from '@/hooks/usePageMeta';
@@ -24,9 +24,10 @@ import { cn } from '@/lib/cn';
  * reason. Both live in OnboardingDetail, behind a deliberate click — the list
  * itself never carries bank details or a document key.
  *
- * Sending a contract and marking somebody hired are stages nothing can reach
- * yet, so their columns read "—" and there is no button for them. A button
- * that cannot work is worse than no button.
+ * Sending a contract and marking somebody hired also live in the panel
+ * (features/contracts/OnboardingContractPanel). The Contract and Start date
+ * columns come from each hire's latest contract, fetched in one call for the
+ * page after the list; until it answers, the stage stands in for the status.
  */
 
 /** The six totals across the top, as the design has them. */
@@ -99,9 +100,13 @@ function DocumentsCell({ row }) {
   }
 }
 
-function ContractCell({ stage }) {
-  if (stage === 'contract_sent') return <Pill kind="sent">Sent</Pill>;
-  if (stage === 'contract_signed' || stage === 'hired') return <Pill kind="signed">Signed</Pill>;
+function ContractCell({ stage, contract }) {
+  const status = contract?.status;
+  if (status === 'signed' || stage === 'contract_signed' || stage === 'hired') return <Pill kind="signed">Signed</Pill>;
+  if (status === 'viewed') return <Pill kind="sent">Opened</Pill>;
+  if (status === 'sent' || stage === 'contract_sent') return <Pill kind="sent">Sent</Pill>;
+  if (status === 'expired') return <span className="text-[0.82rem] font-semibold text-amber-700">Link expired</span>;
+  if (status === 'withdrawn') return <span className="text-[0.82rem] text-muted">Withdrawn</span>;
   return <span className="text-muted">—</span>;
 }
 
@@ -118,7 +123,13 @@ export function OnboardingPage() {
   // The onboarding record being looked at, or null. Held as an id rather than
   // the row, so the panel fetches the full record itself — the row in this
   // list deliberately does not carry one.
-  const [openId, setOpenId] = useState(null);
+  const [openId, setOpenId] = useState(() => {
+    // ?open=<id> opens one record directly: how a contract links back here.
+    const id = new URLSearchParams(window.location.search).get('open');
+    return id && /^[0-9a-f-]{36}$/i.test(id) ? id : null;
+  });
+  // Each row's latest contract, keyed by onboarding id.
+  const [contracts, setContracts] = useState({});
 
   usePageMeta({ title: 'Onboarding — Beacon Legal Group' });
 
@@ -129,7 +140,16 @@ export function OnboardingPage() {
       // A single stage is filtered by the server, so a tab is right however
       // long the pipeline gets. "All" is the pipeline — everyone selected —
       // so Not selected is left to its own tab.
-      setData(await adminOnboarding(tab === 'all' ? null : tab));
+      const next = await adminOnboarding(tab === 'all' ? null : tab);
+      setData(next);
+      // Second, and never in the way: a failure leaves the columns as "—".
+      const ids = (next?.candidates ?? []).map((row) => row.id);
+      if (ids.length) {
+        adminLatestOnboardingContracts(ids).then(
+          (out) => setContracts(out.contracts ?? {}),
+          () => setContracts({}),
+        );
+      }
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -296,10 +316,13 @@ export function OnboardingPage() {
                         <DocumentsCell row={row} />
                       </td>
                       <td className="px-4 py-3.5 text-[0.86rem]">
-                        <ContractCell stage={row.stage} />
+                        <ContractCell stage={row.stage} contract={contracts[row.id]} />
                       </td>
-                      {/* Start dates arrive with contracts, in a later phase. */}
-                      <td className="px-4 py-3.5 text-[0.86rem] text-muted">—</td>
+                      <td className="whitespace-nowrap px-4 py-3.5 text-[0.86rem] text-body">
+                        {contracts[row.id]?.commencement_date && contracts[row.id].status !== 'withdrawn'
+                          ? formatDate(`${contracts[row.id].commencement_date}T12:00:00Z`)
+                          : <span className="text-muted">—</span>}
+                      </td>
                       <td className="whitespace-nowrap px-4 py-3.5">
                         {row.stage === 'documents_submitted' ? (
                           <Button
@@ -315,6 +338,17 @@ export function OnboardingPage() {
                           <span className="text-[0.78rem] text-muted">
                             Link sent {row.decided_at ? formatDate(row.decided_at) : ''}
                           </span>
+                        ) : row.stage === 'documents_approved' || row.stage === 'contract_signed' ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              open();
+                            }}
+                          >
+                            {row.stage === 'documents_approved' ? 'Send contract' : 'Mark hired'}
+                          </Button>
                         ) : row.stage === 'hired' ? (
                           <Pill kind="hired">Hired</Pill>
                         ) : (
@@ -331,14 +365,18 @@ export function OnboardingPage() {
       </div>
 
       <p className="mt-4 text-[0.8rem] leading-relaxed text-muted">
-        Contracts, start dates and marking somebody hired arrive with a later phase — until then
-        this screen carries the decision, the documents and who handled them.
+        Open a candidate to approve their documents, send their contract and mark them hired.
+        Every contract is also on the Contracts page.
       </p>
 
       {openId ? (
         <OnboardingDetail
           id={openId}
-          onClose={() => setOpenId(null)}
+          onClose={() => {
+            setOpenId(null);
+            // Opened from a link: closing it must not reopen it on refresh.
+            if (window.location.search.includes('open=')) window.history.replaceState(null, '', window.location.pathname);
+          }}
           // A decision changes a stage, so the totals and the list behind the
           // panel are now wrong. Reloaded without the skeleton, so the panel
           // does not sit over a flashing page.
