@@ -29,20 +29,16 @@ const EFFECTIVE = `CASE WHEN c.status IN ('sent', 'viewed') AND c.token_expires_
  * @param {{ filter?: string, q?: string, page?: number }} opts
  */
 export async function listContracts({ filter = null, q = '', page = 1 } = {}, db = pool) {
-  const where = [];
-  const params = [];
-  if (filter === 'unsigned') where.push(`${EFFECTIVE} IN ('sent', 'viewed')`);
-  else if (LIST_FILTERS.includes(filter)) {
-    params.push(filter);
-    where.push(`${EFFECTIVE} = $${params.length}`);
-  }
+  // One fixed statement: the filter and the search are parameters, NULL when
+  // not used, so no SQL text is put together at run time (the CRM's SQL gate
+  // refuses any that is). 'unsigned' is sent + viewed with a working link; it
+  // is never an effective status itself, so the two filter arms cannot both
+  // match. An unknown filter is ignored, as before.
+  const status = LIST_FILTERS.includes(filter) ? filter : null;
   const search = String(q ?? '').trim().slice(0, 120);
-  if (search) {
-    params.push(`%${search.replace(/[\\%_]/g, (m) => `\\${m}`)}%`);
-    where.push(`(c.candidate_name ILIKE $${params.length} OR c.candidate_email ILIKE $${params.length})`);
-  }
+  const pattern = search ? `%${search.replace(/[\\%_]/g, (m) => `\\${m}`)}%` : null;
   const pageNo = Math.max(1, Math.min(10_000, Number.parseInt(page, 10) || 1));
-  params.push(PAGE_SIZE, (pageNo - 1) * PAGE_SIZE);
+  const params = [status, pattern, PAGE_SIZE, (pageNo - 1) * PAGE_SIZE];
 
   const [{ rows }, { rows: countRows }] = await Promise.all([
     db.query(
@@ -52,9 +48,12 @@ export async function listContracts({ filter = null, q = '', page = 1 } = {}, db
               count(*) OVER () AS total
          FROM recruit_contracts c
          LEFT JOIN recruit_admins a ON a.id = c.sent_by
-        ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+        WHERE ($1::text IS NULL
+               OR ($1::text = 'unsigned' AND ${EFFECTIVE} IN ('sent', 'viewed'))
+               OR ${EFFECTIVE} = $1::text)
+          AND ($2::text IS NULL OR c.candidate_name ILIKE $2::text OR c.candidate_email ILIKE $2::text)
         ORDER BY c.sent_at DESC, c.id DESC
-        LIMIT $${params.length - 1} OFFSET $${params.length}`,
+        LIMIT $3 OFFSET $4`,
       params,
     ),
     db.query(`SELECT ${EFFECTIVE} AS status, count(*)::int AS n FROM recruit_contracts c GROUP BY 1`),
