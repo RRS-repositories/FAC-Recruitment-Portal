@@ -97,6 +97,23 @@ test('the compose box is told who it sends as', async () => {
   assert.equal(body.mailMode, 'file', 'so the box can say it will not really be delivered');
 });
 
+test('the compose box is told which connection it uses, never a password', async () => {
+  process.env.MANAGER_SMTP_HOST = 'smtp.example.test';
+  process.env.MANAGER_SMTP_USER = 'hiring@example.test';
+  process.env.MANAGER_SMTP_PASSWORD = 'secret-app-password';
+  try {
+    const res = await fetch(`${base}/compose`, { headers: { authorization: `Bearer ${token}` } });
+    const raw = await res.text();
+    // Written to disk here (no SMTP_HOST), whatever MANAGER_SMTP_* says.
+    assert.equal(JSON.parse(raw).sendsVia.kind, 'file');
+    assert.equal(raw.includes('secret-app-password'), false);
+  } finally {
+    delete process.env.MANAGER_SMTP_HOST;
+    delete process.env.MANAGER_SMTP_USER;
+    delete process.env.MANAGER_SMTP_PASSWORD;
+  }
+});
+
 test('signed out, nothing is sent', async () => {
   const res = await fetch(`${base}/applications/${APPLICANT}/email`, { method: 'POST' });
   assert.equal(res.status, 401);

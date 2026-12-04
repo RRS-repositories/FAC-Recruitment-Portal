@@ -38,7 +38,8 @@ import {
 } from '../../shared/notSelectedReasons.js';
 import { cancelPendingFor, historyFor } from '../lib/outbox.js';
 import { describeTemplates } from '../lib/templates.js';
-import { mailMode, sendMail } from '../lib/mailer.js';
+import { mailMode } from '../lib/mailer.js';
+import { managerRoute, sendManagerMail } from '../lib/managerMailer.js';
 import multer from 'multer';
 import { randomUUID } from 'node:crypto';
 import {
@@ -2349,6 +2350,9 @@ export function createAdminRouter() {
       ok: true,
       from: { address: from.address, name: from.name, configured: from.configured },
       mailMode: mailMode(),
+      // Which connection it travels on (lib/managerMailer.js), and a warning
+      // when that is set up in a way that will not work. Never the password.
+      sendsVia: managerRoute(),
       limits: {
         subject: EMAIL_LIMITS.subject,
         recipients: EMAIL_LIMITS.recipients,
@@ -2446,7 +2450,7 @@ export function createAdminRouter() {
       const from = managerSender();
       let result;
       try {
-        result = await sendMail({
+        result = await sendManagerMail({
           template: MANAGER_TEMPLATE,
           to: applicant.email,
           toName: applicant.full_name,

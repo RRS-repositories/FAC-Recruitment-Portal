@@ -10,6 +10,7 @@ import { startMeetLinkSweep } from './lib/meetLink.js';
 import { startNoShowSweep } from './lib/attendance.js';
 import { startRebookExpirySweep } from './lib/rebookExpiry.js';
 import { verifyMail, mailMode } from './lib/mailer.js';
+import { managerRoute, verifyManagerMail } from './lib/managerMailer.js';
 import { devPreviewAllowed, devPreviewConvert } from './lib/contracts/devConverter.js';
 import { startContractSweeps } from './lib/contracts/sweeps.js';
 
@@ -75,6 +76,14 @@ const server = app.listen(PORT, '127.0.0.1', async () => {
     console.log(`[fac-recruit] mail server reachable: ${mail.detail}`);
   } else {
     console.error(`[fac-recruit] mail server NOT reachable: ${mail.detail}`);
+  }
+  // The manager compose email's own connection, when it has one
+  // (MANAGER_SMTP_*). Checked the same way, and said separately.
+  if (managerRoute().kind === 'own') {
+    const manager = await verifyManagerMail();
+    if (manager.ok) console.log(`[fac-recruit] manager mail server reachable: ${manager.detail}`);
+    else console.error(`[fac-recruit] manager mail server NOT reachable: ${manager.detail}`);
+    if (managerRoute().warning) console.warn(`[fac-recruit] manager mail: ${managerRoute().warning}`);
   }
 
   stopOutbox = startOutboxWorker();
