@@ -54,6 +54,33 @@ function smtp() {
   return transport;
 }
 
+/*
+ * Connections of their own, for a sender the main account cannot send as
+ * (lib/managerMailer.js passes one in). Kept beside the main transport, one
+ * per server and account, and built the same way -- so the main connection
+ * above is untouched by any of this.
+ */
+const ownTransports = new Map();
+
+function smtpOwn(own) {
+  const key = `${own.host}:${own.port}:${own.secure}:${own.auth?.user ?? ''}`;
+  if (!ownTransports.has(key)) {
+    ownTransports.set(
+      key,
+      createTransport({
+        host: own.host,
+        port: own.port,
+        secure: own.secure,
+        auth: own.auth,
+        connectionTimeout: 15_000,
+        greetingTimeout: 15_000,
+        socketTimeout: 30_000,
+      }),
+    );
+  }
+  return ownTransports.get(key);
+}
+
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
 const slug = (value) => String(value).replace(/[^a-z0-9.@_-]/gi, '_').slice(0, 60);
 
@@ -113,11 +140,15 @@ async function toFile(message) {
  * `from`, `replyTo`, `cc` and `bcc` are for the one email a manager writes by
  * hand (lib/managerEmail.js), which goes out from its own mailbox. Every
  * template leaves them unset and gets the portal's sender, as before.
+ *
+ * `smtp`, when given, is a connection of its own ({ host, port, secure,
+ * auth }) to send this one email on -- see lib/managerMailer.js. Without it,
+ * the portal's own connection, as always. File mode ignores it.
  */
-export async function sendMail(message) {
+export async function sendMail(message, { smtp: own = null } = {}) {
   if (mailMode() === 'file') return toFile(message);
 
-  const info = await smtp().sendMail({
+  const info = await (own ? smtpOwn(own) : smtp()).sendMail({
     from: message.from ?? sender().formatted,
     to: message.toName ? `"${message.toName}" <${message.to}>` : message.to,
     cc: message.cc?.length ? message.cc : undefined,
@@ -138,11 +169,15 @@ export async function sendMail(message) {
  * Used at boot and by the health endpoint, so a wrong password is discovered
  * on deploy rather than the first time somebody is accepted.
  */
-export async function verifyMail() {
+export async function verifyMail({ smtp: own = null } = {}) {
   if (mailMode() === 'file') {
     return { ok: true, mode: 'file', detail: `writing to ${path.resolve(FILE_DIR)}` };
   }
   try {
+    if (own) {
+      await smtpOwn(own).verify();
+      return { ok: true, mode: 'smtp', detail: `${own.host} as ${own.auth?.user ?? 'anonymous'}` };
+    }
     await smtp().verify();
     return { ok: true, mode: 'smtp', detail: `${process.env.SMTP_HOST} as ${process.env.SMTP_USER ?? 'anonymous'}` };
   } catch (error) {

@@ -285,6 +285,13 @@ export function EmailComposer({ to, onClose, onSent }) {
               MANAGER_MAIL_FROM is not set on the server, so this goes from the portal’s own address.
             </p>
           ) : null}
+          {/* Set up in a way that will not work (lib/managerMailer.js):
+              said before sending, not after it fails. */}
+          {config?.sendsVia?.warning ? (
+            <p className="border-b border-line bg-amber-50 px-5 py-2 text-[0.8rem] text-warn">
+              {config.sendsVia.warning}
+            </p>
+          ) : null}
           {config?.mailMode === 'file' ? (
             <p className="border-b border-line bg-amber-50 px-5 py-2 text-[0.8rem] text-warn">
               No mailbox is configured on this server — this will be written to a file, not delivered.
