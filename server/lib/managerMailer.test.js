@@ -44,6 +44,7 @@ test('settings: unset means "use the main connection"; set means a connection of
     secure: false,
     auth: { user: 'joe@example.test', pass: 'app-password' },
     noAuth: false,
+    name: os.hostname(),
   });
   assert.equal(managerSmtp({ ...OWN, MANAGER_SMTP_PORT: '465', MANAGER_SMTP_SECURE: 'true' }).secure, true);
   assert.equal(managerSmtp({ MANAGER_SMTP_HOST: 'h' }).port, 587, 'port defaults to 587');
@@ -75,6 +76,12 @@ test('route: warns, in words, when the settings cannot work', async () => {
     // Case does not matter for the same mailbox.
     assert.equal(managerRoute({ ...OWN, MANAGER_MAIL_FROM: 'Joe@Example.test' }).warning, null);
   });
+});
+
+test('greeting name: MANAGER_SMTP_NAME when set, else the machine name -- never left to nodemailer', () => {
+  assert.equal(managerSmtp({ MANAGER_SMTP_HOST: 'h', MANAGER_SMTP_NAME: ' mail.example.test ' }).name, 'mail.example.test');
+  assert.equal(managerSmtp({ MANAGER_SMTP_HOST: 'h', MANAGER_SMTP_NAME: '' }).name, os.hostname());
+  assert.ok(managerSmtp({ MANAGER_SMTP_HOST: 'h' }).name.length > 0);
 });
 
 test('a relay that trusts this machine by address: MANAGER_SMTP_AUTH=none, no sign-in, no warning', async () => {
