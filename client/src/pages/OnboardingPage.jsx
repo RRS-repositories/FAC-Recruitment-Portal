@@ -27,7 +27,7 @@ import { cn } from '@/lib/cn';
  * reason. Both live in OnboardingDetail, behind a deliberate click — the list
  * itself never carries bank details or a document key.
  *
- * Above the pipeline, everyone whose interview was marked attended and who
+ * Below the pipeline, everyone whose interview was marked attended and who
  * has not been decided on yet, each with Selected / Not selected. That
  * decision is taken here and only here (decided 3 Dec 2026) -- the ticks on
  * the Applicants page are for the interview stage. Selected puts them in the
@@ -87,7 +87,7 @@ const DECIDE_BUTTON =
 function AwaitingDecision({ rows, onDecide }) {
   if (!rows.length) return null;
   return (
-    <section className="mb-7" aria-labelledby="awaiting-decision-heading">
+    <section className="mt-8" aria-labelledby="awaiting-decision-heading">
       <h2 id="awaiting-decision-heading" className="mb-3 text-[0.8rem] font-bold uppercase tracking-[0.05em] text-ink">
         Awaiting decision — interview attended
         <span className="ml-2 font-extrabold tabular text-violet">{rows.length}</span>
@@ -293,21 +293,6 @@ export function OnboardingPage() {
         ))}
       </section>
 
-      <AwaitingDecision
-        rows={data?.awaiting ?? []}
-        onDecide={(row, selected) =>
-          setDeciding({
-            selected,
-            applicant: {
-              id: row.applicant_id,
-              interviewId: row.interview_id,
-              fullName: row.full_name,
-              roleTitle: roleOf(row.role)?.title,
-            },
-          })
-        }
-      />
-
       {/* The filters. Toggle buttons rather than tabs: they narrow one list,
           they do not swap between panels. */}
       <div className="mb-5 flex flex-wrap gap-1.5" role="group" aria-label="Filter by stage">
@@ -480,6 +465,23 @@ export function OnboardingPage() {
         Open a candidate to approve their documents, send their contract and mark them hired.
         Every contract is also on the Contracts page.
       </p>
+
+      {/* Below the pipeline, as asked (4 Dec 2026): the selected candidates come
+          first, the ones still to decide on after them. */}
+      <AwaitingDecision
+        rows={data?.awaiting ?? []}
+        onDecide={(row, selected) =>
+          setDeciding({
+            selected,
+            applicant: {
+              id: row.applicant_id,
+              interviewId: row.interview_id,
+              fullName: row.full_name,
+              roleTitle: roleOf(row.role)?.title,
+            },
+          })
+        }
+      />
 
       {deciding ? (
         <HireDecisionModal
