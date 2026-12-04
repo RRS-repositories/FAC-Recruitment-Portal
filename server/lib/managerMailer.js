@@ -1,3 +1,4 @@
+import os from 'node:os';
 import { mailMode, sendMail, verifyMail } from './mailer.js';
 import { managerSender } from './managerEmail.js';
 
@@ -21,6 +22,12 @@ import { managerSender } from './managerEmail.js';
  * relay service", for one). Then no user or password is expected or warned
  * about.
  *
+ * MANAGER_SMTP_NAME is the name this machine gives itself when it greets the
+ * mail server. Unset, it is the machine's own host name. Nodemailer would
+ * otherwise send "[127.0.0.1]" for a host name with no dot in it (crm-prod is
+ * one), and Google's relay refuses that greeting outright: "421 4.7.0 Try
+ * again later" at EHLO, found on 4 Dec 2026.
+ *
  * Only the manager compose email uses it. Every template, reminder and
  * decision email stays on the portal's own connection.
  *
@@ -33,6 +40,8 @@ import { managerSender } from './managerEmail.js';
  * send-safety layer (incident hold, ledger, dead-address and do-not-contact
  * guards). This file is the same in both repositories.
  */
+
+const hostName = () => os.hostname() || 'localhost.localdomain';
 
 /** The manager connection's settings, or null when managers use the main one. */
 export function managerSmtp(env = process.env) {
@@ -47,6 +56,7 @@ export function managerSmtp(env = process.env) {
     secure: String(env.MANAGER_SMTP_SECURE ?? '').trim() === 'true',
     auth: user ? { user, pass: String(env.MANAGER_SMTP_PASSWORD ?? '') } : undefined,
     noAuth,
+    name: String(env.MANAGER_SMTP_NAME ?? '').trim() || hostName(),
   };
 }
 

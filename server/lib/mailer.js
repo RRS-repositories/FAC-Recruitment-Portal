@@ -63,7 +63,7 @@ function smtp() {
 const ownTransports = new Map();
 
 function smtpOwn(own) {
-  const key = `${own.host}:${own.port}:${own.secure}:${own.auth?.user ?? ''}`;
+  const key = `${own.host}:${own.port}:${own.secure}:${own.auth?.user ?? ''}:${own.name ?? ''}`;
   if (!ownTransports.has(key)) {
     ownTransports.set(
       key,
@@ -72,6 +72,8 @@ function smtpOwn(own) {
         port: own.port,
         secure: own.secure,
         auth: own.auth,
+        // The greeting name; see MANAGER_SMTP_NAME in managerMailer.js.
+        ...(own.name ? { name: own.name } : {}),
         connectionTimeout: 15_000,
         greetingTimeout: 15_000,
         socketTimeout: 30_000,
