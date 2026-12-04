@@ -16,6 +16,11 @@ import { managerSender } from './managerEmail.js';
  *                              account cannot "send as" -- e.g. a Google
  *                              Workspace mailbox while SMTP_* is Office 365.
  *
+ * MANAGER_SMTP_AUTH=none says the server needs no sign-in on purpose -- a
+ * relay that trusts this machine by its IP address (Google Workspace's "SMTP
+ * relay service", for one). Then no user or password is expected or warned
+ * about.
+ *
  * Only the manager compose email uses it. Every template, reminder and
  * decision email stays on the portal's own connection.
  *
@@ -33,13 +38,15 @@ import { managerSender } from './managerEmail.js';
 export function managerSmtp(env = process.env) {
   const host = String(env.MANAGER_SMTP_HOST ?? '').trim();
   if (!host) return null;
-  const user = String(env.MANAGER_SMTP_USER ?? '').trim();
+  const noAuth = String(env.MANAGER_SMTP_AUTH ?? '').trim().toLowerCase() === 'none';
+  const user = noAuth ? '' : String(env.MANAGER_SMTP_USER ?? '').trim();
   return {
     host,
     port: Number(env.MANAGER_SMTP_PORT || 587),
     // 587 is STARTTLS: `secure: false` plus an upgrade. Only 465 wants true.
     secure: String(env.MANAGER_SMTP_SECURE ?? '').trim() === 'true',
     auth: user ? { user, pass: String(env.MANAGER_SMTP_PASSWORD ?? '') } : undefined,
+    noAuth,
   };
 }
 
@@ -61,7 +68,9 @@ export function managerRoute(env = process.env) {
   }
   const from = managerSender(env);
   let warning = null;
-  if (!own.auth) {
+  if (own.noAuth) {
+    warning = null;
+  } else if (!own.auth) {
     warning = 'MANAGER_SMTP_HOST is set but MANAGER_SMTP_USER is not, so the manager mail server will most likely refuse to send.';
   } else if (!own.auth.pass) {
     warning = 'MANAGER_SMTP_PASSWORD is not set, so the manager mail server will refuse to send.';

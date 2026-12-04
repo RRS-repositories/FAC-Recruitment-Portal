@@ -43,6 +43,7 @@ test('settings: unset means "use the main connection"; set means a connection of
     port: 587,
     secure: false,
     auth: { user: 'joe@example.test', pass: 'app-password' },
+    noAuth: false,
   });
   assert.equal(managerSmtp({ ...OWN, MANAGER_SMTP_PORT: '465', MANAGER_SMTP_SECURE: 'true' }).secure, true);
   assert.equal(managerSmtp({ MANAGER_SMTP_HOST: 'h' }).port, 587, 'port defaults to 587');
@@ -73,6 +74,17 @@ test('route: warns, in words, when the settings cannot work', async () => {
     );
     // Case does not matter for the same mailbox.
     assert.equal(managerRoute({ ...OWN, MANAGER_MAIL_FROM: 'Joe@Example.test' }).warning, null);
+  });
+});
+
+test('a relay that trusts this machine by address: MANAGER_SMTP_AUTH=none, no sign-in, no warning', async () => {
+  const relay = { MANAGER_SMTP_HOST: 'smtp-relay.example.test', MANAGER_SMTP_AUTH: 'none', MANAGER_MAIL_FROM: 'joe@example.test' };
+  assert.equal(managerSmtp(relay).auth, undefined);
+  assert.equal(managerSmtp(relay).noAuth, true);
+  // A user or password left over from before is ignored, never sent.
+  assert.equal(managerSmtp({ ...relay, MANAGER_SMTP_USER: 'x', MANAGER_SMTP_PASSWORD: 'y' }).auth, undefined);
+  await withMainSmtp('smtp.main.test', async () => {
+    assert.deepEqual(managerRoute(relay), { kind: 'own', host: 'smtp-relay.example.test', user: null, warning: null });
   });
 });
 
