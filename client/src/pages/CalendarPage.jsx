@@ -8,6 +8,7 @@ import { Modal } from '@/components/ui/Modal';
 import { Field, TextInput } from '@/components/ui/Field';
 import { AdminSignIn } from '@/features/dashboard/AdminSignIn';
 import { NotAttendedModal } from '@/features/dashboard/NotAttendedModal';
+import { RoleChips, ROLE_OPTIONS, useRoleParam } from '@/components/ui/RoleChips';
 import {
   adminAddBlackout,
   adminCalendar,
@@ -181,6 +182,9 @@ export function CalendarPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // One role's interviews and booking hours, or every role (the default
+  // hours). Kept in the URL so a refresh keeps it.
+  const [role, setRole] = useRoleParam();
 
   // Remembered, because somebody who works in one zone will want it every
   // time rather than switching on every visit.
@@ -220,14 +224,14 @@ export function CalendarPage() {
     setLoading(true);
     setError('');
     try {
-      setData(await adminCalendar(weekStart, shift(weekStart, 6)));
+      setData(await adminCalendar(weekStart, shift(weekStart, 6), role));
     } catch (failure) {
       if (failure.status === 401) signOut();
       else setError(failure.message);
     } finally {
       setLoading(false);
     }
-  }, [weekStart, signOut]);
+  }, [weekStart, role, signOut]);
 
   useEffect(() => {
     if (signedIn) load();
@@ -358,6 +362,7 @@ export function CalendarPage() {
   const rebookOn = data?.noShowRebook === true;
 
   const thisWeek = weekStart === mondayOf(new Date());
+  const roleLabel = ROLE_OPTIONS.find((r) => r.apiKey === role)?.label;
 
   return (
     <AdminShell
@@ -365,7 +370,9 @@ export function CalendarPage() {
       title="Calendar"
       subtitle={
         data
-          ? `Interview hours ${data.dayStart?.slice(0, 5)}–${data.dayEnd?.slice(0, 5)} ${data.timezone.replace('_', ' ')}`
+          ? `${roleLabel ? `${roleLabel}: ` : ''}Interview hours ${data.dayStart?.slice(0, 5)}–${data.dayEnd?.slice(0, 5)} ${data.timezone.replace('_', ' ')}${
+              data.bookableUntil ? ` · bookable until ${prettyDate(data.bookableUntil)}` : ''
+            }`
           : 'Interviews and blocked time, week by week'
       }
       onSignOut={signOut}
@@ -379,6 +386,9 @@ export function CalendarPage() {
           {error}
         </p>
       ) : null}
+
+      {/* Not offered by a server that cannot filter by role. */}
+      {!data || 'role' in data ? <RoleChips value={role} onChange={setRole} className="mb-4" /> : null}
 
       {data ? (
         <>
@@ -644,6 +654,12 @@ export function CalendarPage() {
           <p className="mt-3 text-[0.82rem] leading-relaxed text-muted">
             Click a free slot to block it, so no candidate can take that time. Blocking is the same
             time off as on the settings screen &mdash; this is just a quicker way to say it.
+            {role ? (
+              <>
+                {' '}Showing {roleLabel} interviews and booking hours only. Blocked time is the
+                interviewer&rsquo;s, so it applies to every role.
+              </>
+            ) : null}
           </p>
         </>
       ) : null}

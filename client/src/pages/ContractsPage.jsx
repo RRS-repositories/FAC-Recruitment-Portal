@@ -9,6 +9,7 @@ import { TextInput } from '@/components/ui/Field';
 import { AdminSignIn } from '@/features/dashboard/AdminSignIn';
 import { ContractDetail } from '@/features/contracts/ContractDetail';
 import { ContractSettings } from '@/features/contracts/ContractSettings';
+import { RoleChips, ROLE_OPTIONS, useRoleParam } from '@/components/ui/RoleChips';
 import { NewContractModal } from '@/features/contracts/NewContractModal';
 import { FILTERS, STATUS, readinessProblems } from '@/features/contracts/contractFields';
 import { adminContracts, adminContractsSetup, adminSignOut, getAdminToken } from '@/lib/api';
@@ -69,6 +70,8 @@ export function ContractsPage() {
   const [signedIn, setSignedIn] = useState(() => Boolean(getAdminToken()));
   const [params, setParams] = useSearchParams();
   const tab = params.get('tab') === 'settings' ? 'settings' : 'contracts';
+  // The role chips, kept in the URL (?role=) with the tab.
+  const [role, setRole] = useRoleParam();
 
   const [setup, setSetup] = useState(null);
   const [data, setData] = useState(null);
@@ -109,14 +112,14 @@ export function ContractsPage() {
     setLoading(true);
     setError('');
     try {
-      setData(await adminContracts({ filter, q: query, page }));
+      setData(await adminContracts({ filter, q: query, page, role }));
     } catch (failure) {
       if (failure.status === 401) signOut();
       else setError(failure.message);
     } finally {
       setLoading(false);
     }
-  }, [filter, query, page, signOut]);
+  }, [filter, query, page, role, signOut]);
 
   useEffect(() => {
     if (signedIn) loadSetup();
@@ -150,7 +153,21 @@ export function ContractsPage() {
     </Button>
   ) : null;
 
-  const switchTab = (next) => setParams(next === 'settings' ? { tab: 'settings' } : {}, { replace: true });
+  // The role stays chosen across the two views.
+  const switchTab = (next) =>
+    setParams({ ...(next === 'settings' ? { tab: 'settings' } : {}), ...(role ? { role } : {}) }, { replace: true });
+
+  // Contract settings: Default is what every role shares (signatory, company);
+  // a role is its own terms -- those of the template it is sent. Only roles
+  // that have a contract get a chip.
+  const contractRoles = [...new Set((setup?.templates ?? []).flatMap((t) => t.roles ?? []))];
+  const settingsRole = contractRoles.includes(role) ? role : null;
+  const roleTemplate = settingsRole ? setup?.templates?.find((t) => (t.roles ?? []).includes(settingsRole)) : null;
+  const roleLabel = ROLE_OPTIONS.find((r) => r.apiKey === settingsRole)?.label;
+  const chooseRole = (next) => {
+    setRole(next);
+    setPage(1);
+  };
 
   return (
     <AdminShell
@@ -209,11 +226,45 @@ export function ContractsPage() {
       ) : null}
 
       {tab === 'settings' && setup ? (
-        <ContractSettings specs={setup.fields} templateKey={templateKey} canEdit={setup.canEditSettings} onChanged={loadSetup} />
+        <>
+          <RoleChips value={settingsRole} onChange={chooseRole} allLabel="Default" only={contractRoles} className="mb-4" />
+          {settingsRole && roleTemplate ? (
+            <>
+              <p className="mb-4 text-[0.86rem] leading-relaxed text-muted">
+                The terms prefilled on a {roleLabel} contract ({roleTemplate.label}). Who signs and the company
+                details are shared by every role &mdash; they are under <b className="font-semibold text-ink">Default</b>.
+              </p>
+              <ContractSettings
+                key={roleTemplate.key}
+                specs={setup.fields}
+                templateKey={roleTemplate.key}
+                canEdit={setup.canEditSettings}
+                onChanged={loadSetup}
+                sections={['terms']}
+                termsTitle={`Terms for ${roleLabel}`}
+              />
+            </>
+          ) : (
+            <>
+              <p className="mb-4 text-[0.86rem] leading-relaxed text-muted">
+                Shared by every role&rsquo;s contracts. Each role&rsquo;s own terms are under its chip above.
+              </p>
+              <ContractSettings
+                specs={setup.fields}
+                templateKey={templateKey}
+                canEdit={setup.canEditSettings}
+                onChanged={loadSetup}
+                sections={['signatory', 'company']}
+              />
+            </>
+          )}
+        </>
       ) : null}
 
       {tab === 'contracts' ? (
         <>
+          {/* Not offered by a server that cannot filter by role. */}
+          {!data || 'role' in data ? <RoleChips value={role} onChange={chooseRole} className="mb-4" /> : null}
           <section className="mb-5 grid grid-cols-2 gap-3.5 md:grid-cols-4" aria-label="Contract totals">
             {FILTERS.map((f) => (
               <Stat

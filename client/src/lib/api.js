@@ -282,10 +282,16 @@ export const adminReissueLink = (id) =>
  * `stage` narrows to one step; anything the server does not recognise is
  * ignored rather than refused, so a stale bookmark still loads.
  */
-export const adminOnboarding = (stage) =>
-  request(`/recruit/admin/onboarding${stage ? `?stage=${encodeURIComponent(stage)}` : ''}`, {
-    headers: withAuth(),
-  });
+export function adminOnboarding(stage, role, awaitingPage = 1) {
+  const params = new URLSearchParams();
+  if (stage) params.set('stage', stage);
+  // One role's hires (the role chips); left out, every role.
+  if (role) params.set('role', role);
+  // The page of the "Awaiting decision" list (20 a page); left out, the first.
+  if (awaitingPage > 1) params.set('awaitingPage', String(awaitingPage));
+  const query = params.toString();
+  return request(`/recruit/admin/onboarding${query ? `?${query}` : ''}`, { headers: withAuth() });
+}
 
 /**
  * One candidate's record, including their bank details in full.
@@ -366,8 +372,11 @@ export const adminTemplates = () => request('/recruit/admin/templates', { header
  * a working day across a clock change is arithmetic that should exist once,
  * and it already exists there.
  */
-export const adminCalendar = (from, to) =>
-  request(`/recruit/admin/calendar?from=${from}&to=${to}`, { headers: withAuth() });
+export const adminCalendar = (from, to, role) =>
+  request(
+    `/recruit/admin/calendar?from=${from}&to=${to}${role ? `&role=${encodeURIComponent(role)}` : ''}`,
+    { headers: withAuth() },
+  );
 
 /* ── The team (spec §8.1) ───────────────────────────────────────────────── */
 
@@ -396,6 +405,25 @@ export const adminSettings = () => request('/recruit/admin/settings', { headers:
 
 export const adminSaveAvailability = (body) =>
   request('/recruit/admin/settings/availability', { method: 'PUT', body, headers: withAuth() });
+
+/**
+ * One role's interview hours: each field its value, or null for "the
+ * default's". The default's own hours are saved by adminSaveAvailability.
+ */
+export const adminSaveRoleHours = (interviewerId, role, fields) =>
+  request('/recruit/admin/settings/availability', {
+    method: 'PUT',
+    body: { interviewerId, role, fields },
+    headers: withAuth(),
+  });
+
+/** Who else joins interviews: `{ common: [...], roles: { <role>: [...] } }`. */
+export const adminSaveGuests = (lists) =>
+  request('/recruit/admin/settings/guests', { method: 'PUT', body: lists, headers: withAuth() });
+
+/** One role's own interviewer ({ name, email, title?, timezone? }), or null for the default. */
+export const adminSaveRoleInterviewer = (role, interviewer) =>
+  request('/recruit/admin/settings/interviewer/role', { method: 'PUT', body: { role, interviewer }, headers: withAuth() });
 
 /**
  * Sends the candidate their video link, and saves it on the interview.
@@ -574,9 +602,10 @@ async function contractBlob(path, { method = 'GET', body } = {}) {
 /** Templates, saved defaults, field rules, and what is not ready yet. */
 export const adminContractsSetup = () => request(`${CONTRACTS}/setup`, { headers: withAuth() });
 
-export function adminContracts({ filter, q, page = 1 } = {}) {
+export function adminContracts({ filter, q, page = 1, role } = {}) {
   const params = new URLSearchParams();
   if (filter) params.set('filter', filter);
+  if (role) params.set('role', role);
   if (q) params.set('q', q);
   if (page > 1) params.set('page', String(page));
   const query = params.toString();

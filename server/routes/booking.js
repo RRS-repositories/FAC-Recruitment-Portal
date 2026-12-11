@@ -10,6 +10,7 @@ import { RULES_FOR_INTERVIEWER, pickRule } from '../lib/roleRules.js';
 import { isEnabled, requireFlag } from '../lib/flags.js';
 import { cancelGuard } from '../lib/rebookPolicy.js';
 import { attachMeetLink, moveMeetLink, cancelMeetLink } from '../lib/meetLink.js';
+import { interviewerFor } from '../lib/roleInterviewers.js';
 
 /**
  * Candidate self-service booking.
@@ -133,7 +134,11 @@ export function createBookingRouter() {
     if (row.status === 'cancelled') {
       return { error: { status: 410, body: { ok: false, error: 'cancelled' } } };
     }
-    return { row };
+    // The page names the role's own interviewer if it has one
+    // (roleInterviewers.js). Only the name: interviewer_id, and with it the
+    // diary the slots come from, stays the interview's own.
+    const who = await interviewerFor(row.role, { name: row.interviewer_name }, pool);
+    return { row: { ...row, interviewer_name: who.name } };
   }
 
   async function loadContext(row, excludeSelf = true) {

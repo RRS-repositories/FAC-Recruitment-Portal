@@ -1,5 +1,6 @@
 import { pool } from './db.js';
 import { RULES_FOR_INTERVIEWER, pickRule } from './roleRules.js';
+import { bookableUntil } from './availability.js';
 import {
   addDays,
   formatTimeIn,
@@ -48,6 +49,9 @@ const INTERVIEWS = `
      AND i.status <> 'cancelled'
      AND i.starts_at < $3
      AND i.ends_at > $2
+     -- One role's interviews when the calendar is filtered; NULL is every
+     -- role. A parameter, so the statement text never changes.
+     AND ($4::text IS NULL OR a.role::text = $4::text)
    ORDER BY i.starts_at
 `;
 
@@ -141,10 +145,14 @@ export function rowState({
   startsAt,
   earliest,
   step = GRID.step,
+  afterUntil = false,
 }) {
   if (interview) return 'booked';
   if (blackout) return 'blocked';
   if (!working) return 'closed';
+  // Past the last bookable date (recruit_023): the hours exist, nobody can
+  // book them -- the same "outside booking hours" a row past day_end is.
+  if (afterUntil) return 'outside';
   if (minute < dayStart || minute + step > dayEnd) return 'outside';
   if (block) return 'break';
   if (startsAt < earliest) return 'past';
@@ -167,17 +175,21 @@ export function minutesOfDay(startsAt, endsAt, zone) {
  * manager asked for "this week", not for an instant. They are resolved against
  * the interviewer's own timezone, so the week shown is the week they work.
  */
-export async function buildCalendar({ interviewerId, from, to, now = new Date() }) {
+export async function buildCalendar({ interviewerId, from, to, role = null, now = new Date() }) {
   /*
-   * The DEFAULT rule, deliberately -- not whichever row the database returns
-   * first. Since recruit_018 an interviewer can also have hours per role, and
-   * this one grid cannot be four sets of hours at once: it draws the default
-   * day, and an interview outside it still appears, because `gridBounds`
-   * stretches for every interview and `rowState` calls a booked row booked
-   * before it asks about the hours.
+   * Unfiltered, the DEFAULT rule, deliberately -- not whichever row the
+   * database returns first. Since recruit_018 an interviewer can also have
+   * hours per role, and one grid cannot be four sets of hours at once: it
+   * draws the default day, and an interview outside it still appears, because
+   * `gridBounds` stretches for every interview and `rowState` calls a booked
+   * row booked before it asks about the hours.
+   *
+   * Filtered to one role, that role's rule (its overrides over the default)
+   * and that role's interviews only: the week as one role's candidates see it.
+   * Blocked time is the interviewer's, not a role's, so it is drawn either way.
    */
   const { rows: ruleRows } = await pool.query(RULES_FOR_INTERVIEWER, [interviewerId]);
-  const rule = pickRule(ruleRows, null);
+  const rule = pickRule(ruleRows, role);
   if (!rule) return null;
 
   const zone = rule.timezone;
@@ -186,7 +198,7 @@ export async function buildCalendar({ interviewerId, from, to, now = new Date() 
   const end = zonedTimeToInstant({ ...addDays(parseDate(to), 1), hour: 0 }, zone);
 
   const [{ rows: interviews }, { rows: blackouts }] = await Promise.all([
-    pool.query(INTERVIEWS, [interviewerId, start, end]),
+    pool.query(INTERVIEWS, [interviewerId, start, end, role]),
     pool.query(BLACKOUTS, [interviewerId, start, end]),
   ]);
 
@@ -211,6 +223,7 @@ export async function buildCalendar({ interviewerId, from, to, now = new Date() 
   // past rather than free, so an empty morning does not read as availability
   // nobody took.
   const earliest = new Date(now.getTime() + rule.min_notice_hours * 3_600_000);
+  const until = bookableUntil(rule);
 
   const days = [];
   let cursor = parseDate(from);
@@ -222,6 +235,7 @@ export async function buildCalendar({ interviewerId, from, to, now = new Date() 
     const probe = zonedTimeToInstant({ ...cursor, hour: 12 }, zone);
     const { weekday } = zonedDateParts(probe, zone);
     const working = weekdays.has(weekday);
+    const afterUntil = Boolean(until) && `${cursor.year}-${pad(cursor.month)}-${pad(cursor.day)}` > until;
 
     const slots = [];
     for (let minute = grid.start; minute + step <= grid.end; minute += step) {
@@ -267,6 +281,7 @@ export async function buildCalendar({ interviewerId, from, to, now = new Date() 
         startsAt,
         earliest,
         step,
+        afterUntil,
       });
 
       const describe = (i) => ({
@@ -324,6 +339,8 @@ export async function buildCalendar({ interviewerId, from, to, now = new Date() 
     dayStart: rule.day_start,
     dayEnd: rule.day_end,
     slotMinutes: step,
+    role,
+    bookableUntil: until,
     days,
   };
 }

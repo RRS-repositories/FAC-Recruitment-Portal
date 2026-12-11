@@ -19,6 +19,7 @@ import {
   withdrawContract,
 } from '../lib/contracts/service.js';
 import { getContractDefaults, getContractSettings, setContractSettings } from '../lib/contracts/settings.js';
+import { roleKeys } from '../lib/interviewGuests.js';
 import { CONTRACT_TEMPLATES, contractTemplate } from '../lib/contracts/templates.js';
 import { contractUrl } from '../templates/contracts.js';
 
@@ -160,7 +161,9 @@ export function createContractsAdminRouter() {
   router.get('/', async (req, res) => {
     try {
       const filter = LIST_FILTERS.includes(req.query.filter) ? req.query.filter : null;
-      return res.json({ ok: true, ...(await listContracts({ filter, q: req.query.q, page: req.query.page })) });
+      // The role chips: a role the portal knows, or every role.
+      const role = roleKeys().includes(req.query.role) ? req.query.role : null;
+      return res.json({ ok: true, role, ...(await listContracts({ filter, q: req.query.q, page: req.query.page, role })) });
     } catch (err) {
       return fail(res, err, 'contract list failed');
     }

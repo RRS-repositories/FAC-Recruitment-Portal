@@ -1,6 +1,6 @@
 import { pool } from '../db.js';
 import { readEvidence } from './evidenceStore.js';
-import { contractTemplate } from './templates.js';
+import { CONTRACT_TEMPLATES, contractTemplate } from './templates.js';
 
 /**
  * What the manager's Contracts screen reads: the list, one contract with its
@@ -23,12 +23,29 @@ export const LIST_FILTERS = Object.freeze(['unsigned', 'sent', 'viewed', 'signed
 
 const EFFECTIVE = `CASE WHEN c.status IN ('sent', 'viewed') AND c.token_expires_at <= now() THEN 'expired' ELSE c.status END`;
 
+/*
+ * A contract's role, for the role chips: its hire's role when it was sent
+ * from an onboarding record; otherwise -- sent from the Contracts page, with
+ * no hire -- the role its template belongs to, when that is exactly one
+ * ($ROLE_TEMPLATES lists those templates' keys for the chosen role).
+ */
+const ROLE_MATCHES = (role, templates) => `(${role}::text IS NULL OR COALESCE(
+    (SELECT ap.role::text
+       FROM recruit_onboarding o, recruit_interviews iv, recruit_applicants ap
+      WHERE o.id = c.onboarding_id AND iv.id = o.interview_id AND ap.id = iv.applicant_id),
+    CASE WHEN c.onboarding_id IS NULL AND c.template_key = ANY(${templates}::text[]) THEN ${role}::text END
+  ) = ${role}::text)`;
+
+/** Template keys whose only role is `role`. */
+export const templatesOnlyFor = (role) =>
+  Object.values(CONTRACT_TEMPLATES).filter((t) => t.roles.length === 1 && t.roles[0] === role).map((t) => t.key);
+
 /**
  * One page of contracts, newest first, plus a count for every filter.
  *
  * @param {{ filter?: string, q?: string, page?: number }} opts
  */
-export async function listContracts({ filter = null, q = '', page = 1 } = {}, db = pool) {
+export async function listContracts({ filter = null, q = '', page = 1, role = null } = {}, db = pool) {
   // One fixed statement: the filter and the search are parameters, NULL when
   // not used, so no SQL text is put together at run time (the CRM's SQL gate
   // refuses any that is). 'unsigned' is sent + viewed with a working link; it
@@ -38,7 +55,8 @@ export async function listContracts({ filter = null, q = '', page = 1 } = {}, db
   const search = String(q ?? '').trim().slice(0, 120);
   const pattern = search ? `%${search.replace(/[\\%_]/g, (m) => `\\${m}`)}%` : null;
   const pageNo = Math.max(1, Math.min(10_000, Number.parseInt(page, 10) || 1));
-  const params = [status, pattern, PAGE_SIZE, (pageNo - 1) * PAGE_SIZE];
+  const roleKey = typeof role === 'string' && /^[a-z_]{1,40}$/.test(role) ? role : null;
+  const params = [status, pattern, PAGE_SIZE, (pageNo - 1) * PAGE_SIZE, roleKey, templatesOnlyFor(roleKey)];
 
   const [{ rows }, { rows: countRows }] = await Promise.all([
     db.query(
@@ -52,11 +70,17 @@ export async function listContracts({ filter = null, q = '', page = 1 } = {}, db
                OR ($1::text = 'unsigned' AND ${EFFECTIVE} IN ('sent', 'viewed'))
                OR ${EFFECTIVE} = $1::text)
           AND ($2::text IS NULL OR c.candidate_name ILIKE $2::text OR c.candidate_email ILIKE $2::text)
+          AND ${ROLE_MATCHES('$5', '$6')}
         ORDER BY c.sent_at DESC, c.id DESC
         LIMIT $3 OFFSET $4`,
       params,
     ),
-    db.query(`SELECT ${EFFECTIVE} AS status, count(*)::int AS n FROM recruit_contracts c GROUP BY 1`),
+    // The filter cards count the chosen role only, so they agree with the list.
+    db.query(
+      `SELECT ${EFFECTIVE} AS status, count(*)::int AS n FROM recruit_contracts c
+        WHERE ${ROLE_MATCHES('$1', '$2')} GROUP BY 1`,
+      [roleKey, templatesOnlyFor(roleKey)],
+    ),
   ]);
 
   const counts = Object.fromEntries(['sent', 'viewed', 'signed', 'expired', 'withdrawn'].map((s) => [s, 0]));

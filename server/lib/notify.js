@@ -1,7 +1,7 @@
 import { enqueue, cancelPendingFor } from './outbox.js';
 import { dedupeKey } from './outboxPolicy.js';
-import { extendedRole } from './extendedRoles.js';
-import { extraGuests } from './googleCalendar.js';
+import { guestsFor } from './interviewGuests.js';
+import { interviewerFor } from './roleInterviewers.js';
 
 /**
  * Which email each event sends.
@@ -144,21 +144,23 @@ export async function notifyBooked(client, { applicant, interviewId, startsAt, i
  * a candidate books, none when they move it, and an event their calendar may
  * never show them. So they get the interviewer's email too.
  */
-const roleGuestsFor = (role) => {
-  const key = extendedRole(role)?.calendar?.extraGuestsEnv;
-  return key ? extraGuests(process.env, key) : [];
-};
+// From Settings since 4 Dec 2026 (interviewGuests.js), or .env until saved.
+// Read through the booking's own client, so it sees what that transaction sees.
+const roleGuestsFor = async (role, db) => (await guestsFor(role, db)).role;
 
 async function notifyInterviewer(client, { applicant, interviewId, when, moved }) {
   const { rows } = await client.query(
-    `SELECT iv.email
+    `SELECT iv.email, iv.full_name
        FROM recruit_interviews i
        JOIN recruit_interviewers iv ON iv.id = i.interviewer_id
       WHERE i.id = $1 AND iv.active`,
     [interviewId],
   );
 
-  const to = rows[0]?.email;
+  // A role with its own interviewer (roleInterviewers.js) tells them
+  // instead; the default interviewer then hears nothing of that role.
+  const who = await interviewerFor(applicant.role, { name: rows[0]?.full_name, email: rows[0]?.email }, client);
+  const to = who.email;
   if (!to) {
     console.warn('[fac-recruit] no interviewer address configured — nobody told about the booking');
     return;
@@ -181,7 +183,7 @@ async function notifyInterviewer(client, { applicant, interviewId, when, moved }
    * and nobody booked it "with them". One row each, keyed per address, so a
    * second guest added later does not rob the first of their email.
    */
-  for (const guest of roleGuestsFor(applicant.role)) {
+  for (const guest of await roleGuestsFor(applicant.role, client)) {
     if (guest === String(to).toLowerCase()) continue;
     await enqueue(client, {
       template: 'recruit.interviewer.booked',

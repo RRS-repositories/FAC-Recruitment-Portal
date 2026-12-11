@@ -177,8 +177,10 @@ test('the calendar draws the default rule, and booking uses the candidate’s ro
   const booking = readFileSync(path.join(import.meta.dirname, '..', 'routes', 'booking.js'), 'utf8');
   const admin = readFileSync(path.join(import.meta.dirname, '..', 'routes', 'admin.js'), 'utf8');
 
-  // One grid cannot be four sets of hours: it is the default's.
-  assert.match(calendar, /pickRule\(ruleRows, null\)/);
+  // One grid cannot be four sets of hours: unfiltered it is the default's;
+  // filtered to one role (4 Dec 2026), that role's.
+  assert.match(calendar, /pickRule\(ruleRows, role\)/);
+  assert.match(calendar, /buildCalendar\(\{ interviewerId, from, to, role = null,/);
   assert.doesNotMatch(calendar, /SELECT \* FROM recruit_availability_rules/);
 
   // The candidate's slots and the check when they book use the same rule.
