@@ -58,6 +58,33 @@ import { chatMode, chatMissing } from '../lib/chat.js';
 import { FLAGS, allFlags, isEnabled, setFlag } from '../lib/flags.js';
 import { EMAIL, FIELD_LIMITS } from '../lib/validate.js';
 import { addBlackout, listBlackouts, removeBlackout } from '../lib/blackouts.js';
+import { loadGuestLists, roleKeys, saveGuestLists } from '../lib/interviewGuests.js';
+import { loadRoleInterviewers, saveRoleInterviewer } from '../lib/roleInterviewers.js';
+import { loadRoleHours, saveDefaultUntil, saveRoleHours } from '../lib/roleHours.js';
+
+/** A recruit_role from a query or body, or null for "every role". */
+const roleParam = (value) => (roleKeys().includes(value) ? value : null);
+
+/**
+ * Attended, and not yet decided: interviews with no onboarding record, for an
+ * applicant who has none on any interview. Shared by the count and the page so
+ * the two can never disagree. Fixed text; the role is $1.
+ */
+const AWAITING_FROM = `FROM recruit_interviews i
+           JOIN recruit_applicants a ON a.id = i.applicant_id
+          WHERE i.status = 'attended'
+            AND ($1::text IS NULL OR a.role::text = $1)
+            AND NOT EXISTS (
+                  SELECT 1 FROM recruit_onboarding o
+                    JOIN recruit_interviews i2 ON i2.id = o.interview_id
+                   WHERE i2.applicant_id = a.id)`;
+const AWAITING_PAGE_SIZE = 20;
+
+/** A 1-based page number from the query string; anything else is page 1. */
+const pageParam = (value) => {
+  const n = Number.parseInt(value, 10);
+  return Number.isInteger(n) && n >= 1 && n <= 100000 ? n : 1;
+};
 import { dueForDeletion, retentionMonths, setRetentionMonths } from '../lib/retention.js';
 import {
   dueForOnboardingDeletion,
@@ -608,6 +635,13 @@ export function createAdminRouter() {
         ok: true,
         you: req.admin,
         interviewer: interviewers[0],
+        // The default's hours and each role's overrides over them
+        // (recruit_023), and who else joins the interviews. `ready` is false
+        // until the migration is applied, and the screen says so.
+        hours: await loadRoleHours(interviewers[0].id),
+        guests: await loadGuestLists(),
+        // Each role's own interviewer, or null where it uses the default.
+        roleInterviewers: await loadRoleInterviewers(),
         blackouts: await listBlackouts(interviewers[0].id),
         flags: await allFlags(),
         mailMode: mailMode(),
@@ -691,6 +725,23 @@ export function createAdminRouter() {
     const { interviewerId, dayStart, dayEnd, weekdays, slotMinutes, minNoticeHours, maxDaysAhead, blocks } =
       req.body ?? {};
 
+    /*
+     * One role's hours: only what differs from the default, each field its
+     * value or null for "the default's" (lib/roleHours.js). The default row
+     * is untouched by this branch.
+     */
+    if (req.body?.role !== undefined && req.body?.role !== null) {
+      try {
+        const hours = await saveRoleHours({ interviewerId: Number(interviewerId), role: req.body.role, fields: req.body.fields });
+        console.log(`[fac-recruit] ${req.admin.email} changed the interview hours for ${req.body.role}`);
+        return res.json({ ok: true, hours });
+      } catch (error) {
+        if ([400, 404, 409].includes(error.status)) return res.status(error.status).json({ ok: false, error: error.message });
+        console.error('[fac-recruit] role hours update failed:', error.message);
+        return res.status(503).json({ ok: false, error: 'Could not save those hours.' });
+      }
+    }
+
     // Checked here rather than trusted to the form: these values decide what a
     // candidate is offered, and a day that ends before it starts would empty
     // the calendar with no error anywhere.
@@ -732,11 +783,61 @@ export function createAdminRouter() {
       );
       if (!rows[0]) return res.status(404).json({ ok: false, error: 'No rules for that interviewer.' });
 
+      // The last bookable date, only when the screen sends one -- it does
+      // once recruit_023 is applied. Its own statement, so the hours above
+      // save exactly as they always did.
+      if (Object.prototype.hasOwnProperty.call(req.body ?? {}, 'bookableUntil')) {
+        await saveDefaultUntil({ interviewerId, bookableUntil: req.body.bookableUntil });
+      }
+
       console.log(`[fac-recruit] ${req.admin.email} changed the availability rules`);
-      return res.json({ ok: true, rule: rows[0] });
+      return res.json({ ok: true, rule: rows[0], hours: await loadRoleHours(interviewerId) });
     } catch (error) {
+      if ([400, 409].includes(error.status)) return res.status(error.status).json({ ok: false, error: error.message });
       console.error('[fac-recruit] availability update failed:', error.message);
       return res.status(503).json({ ok: false, error: 'Could not save those rules.' });
+    }
+  });
+
+  /**
+   * Who else joins the interviews: one list for every interview, and one per
+   * role added on top (lib/interviewGuests.js). Saving replaces both, so from
+   * then on Settings -- not .env -- decides.
+   */
+  router.put('/settings/guests', requireRole('administrator'), async (req, res) => {
+    try {
+      const guests = await saveGuestLists(
+        { common: req.body?.common, roles: req.body?.roles },
+        { adminEmail: req.admin.email },
+      );
+      console.log(`[fac-recruit] ${req.admin.email} changed the interview guest lists`);
+      return res.json({ ok: true, guests });
+    } catch (error) {
+      if (error.status === 400) return res.status(400).json({ ok: false, error: error.message });
+      console.error('[fac-recruit] guest lists save failed:', error.message);
+      return res.status(503).json({ ok: false, error: 'Could not save the guest lists.' });
+    }
+  });
+
+  /*
+   * One role's own interviewer -- who its interviews are with -- or, with
+   * `interviewer: null`, back to the default. Never the diary: slots still
+   * come from the one interviewer's hours (lib/roleInterviewers.js).
+   */
+  router.put('/settings/interviewer/role', requireRole('administrator'), async (req, res) => {
+    try {
+      const role = roleParam(req.body?.role);
+      if (!role) return res.status(400).json({ ok: false, error: 'Choose a role.' });
+      const interviewers = await saveRoleInterviewer(
+        { role, interviewer: req.body?.interviewer ?? null },
+        { adminEmail: req.admin.email },
+      );
+      console.log(`[fac-recruit] ${req.admin.email} changed the interviewer for ${role}`);
+      return res.json({ ok: true, roleInterviewers: interviewers });
+    } catch (error) {
+      if (error.status === 400) return res.status(400).json({ ok: false, error: error.message });
+      console.error('[fac-recruit] role interviewer save failed:', error.message);
+      return res.status(503).json({ ok: false, error: 'Could not save the interviewer.' });
     }
   });
 
@@ -795,6 +896,8 @@ export function createAdminRouter() {
     // An allow-list, like the applicants list's filters: anything else means
     // no narrowing rather than an error, so a stale bookmark still works.
     const stage = HIRE_STAGES.has(req.query.stage) ? req.query.stage : null;
+    // Same rule for the role chips: an unknown role is every role.
+    const role = roleParam(req.query.role);
 
     try {
       const { rows } = await pool.query(
@@ -808,17 +911,24 @@ export function createAdminRouter() {
            JOIN recruit_applicants a ON a.id = i.applicant_id
            LEFT JOIN recruit_admins adm ON adm.id = o.decided_by
           WHERE ($1::text IS NULL OR o.stage::text = $1)
+            AND ($2::text IS NULL OR a.role::text = $2)
           ORDER BY o.stage_changed_at DESC
           LIMIT 200`,
-        [stage],
+        [stage, role],
       );
 
       // Every stage, including the ones at zero: a card that disappears when
       // its count is nil makes the row jump about and hides the fact that
       // nobody is at that step.
+      // For the chosen role, so the stage cards and the list agree.
       const { rows: counts } = await pool.query(
-        `SELECT stage::text AS stage, count(*)::int AS n
-           FROM recruit_onboarding GROUP BY stage`,
+        `SELECT o.stage::text AS stage, count(*)::int AS n
+           FROM recruit_onboarding o
+           JOIN recruit_interviews i ON i.id = o.interview_id
+           JOIN recruit_applicants a ON a.id = i.applicant_id
+          WHERE ($1::text IS NULL OR a.role::text = $1)
+          GROUP BY o.stage`,
+        [role],
       );
       const byStage = Object.fromEntries([...HIRE_STAGES].map((s) => [s, 0]));
       for (const row of counts) byStage[row.stage] = row.n;
@@ -830,23 +940,42 @@ export function createAdminRouter() {
        * decision is -- they are attended interviews with no onboarding record,
        * for an applicant who has none either. One per applicant, their latest.
        */
-      const { rows: awaiting } = await pool.query(
-        `SELECT DISTINCT ON (a.id)
-                i.id AS interview_id, i.starts_at AS interview_at,
-                a.id AS applicant_id, a.full_name, a.email, a.role, a.final_score
-           FROM recruit_interviews i
-           JOIN recruit_applicants a ON a.id = i.applicant_id
-          WHERE i.status = 'attended'
-            AND NOT EXISTS (
-                  SELECT 1 FROM recruit_onboarding o
-                    JOIN recruit_interviews i2 ON i2.id = o.interview_id
-                   WHERE i2.applicant_id = a.id)
-          ORDER BY a.id, i.starts_at DESC
-          LIMIT 200`,
+      const { rows: totals } = await pool.query(
+        `SELECT count(DISTINCT a.id)::int AS n ${AWAITING_FROM}`,
+        [role],
       );
-      awaiting.sort((x, y) => new Date(y.interview_at) - new Date(x.interview_at));
+      const awaitingTotal = totals[0]?.n ?? 0;
+      // A page past the end -- the last one emptied by a decision -- shows the
+      // last page there is rather than an empty table.
+      const awaitingPages = Math.max(1, Math.ceil(awaitingTotal / AWAITING_PAGE_SIZE));
+      const awaitingPage = Math.min(pageParam(req.query.awaitingPage), awaitingPages);
 
-      return res.json({ ok: true, stage, counts: byStage, candidates: rows, awaiting });
+      // Newest interview first, paged in the database so the list and its
+      // count stay right however many there are.
+      const { rows: awaiting } = await pool.query(
+        `SELECT * FROM (
+           SELECT DISTINCT ON (a.id)
+                  i.id AS interview_id, i.starts_at AS interview_at,
+                  a.id AS applicant_id, a.full_name, a.email, a.role, a.final_score
+             ${AWAITING_FROM}
+            ORDER BY a.id, i.starts_at DESC
+         ) latest
+         ORDER BY latest.interview_at DESC, latest.interview_id
+         LIMIT $2 OFFSET $3`,
+        [role, AWAITING_PAGE_SIZE, (awaitingPage - 1) * AWAITING_PAGE_SIZE],
+      );
+
+      return res.json({
+        ok: true,
+        stage,
+        role,
+        counts: byStage,
+        candidates: rows,
+        awaiting,
+        awaitingTotal,
+        awaitingPage,
+        awaitingPageSize: AWAITING_PAGE_SIZE,
+      });
     } catch (error) {
       console.error('[fac-recruit] onboarding list failed:', error.message);
       return res.status(503).json({ ok: false, error: 'Could not load the onboarding pipeline.' });
@@ -1136,6 +1265,8 @@ export function createAdminRouter() {
         interviewerId: rows[0].id,
         from: req.query.from,
         to: req.query.to,
+        // One role's interviews and hours; anything else is every role.
+        role: roleParam(req.query.role),
       });
       if (!calendar) {
         return res.status(503).json({ ok: false, error: 'No availability is configured.' });

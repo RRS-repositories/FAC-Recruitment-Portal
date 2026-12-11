@@ -118,7 +118,7 @@ function Section({ section, specs, saved, templateKey, canEdit, onSaved }) {
  * can read them -- they are printed on every contract -- and administrators
  * can change them. Every change is logged with who made it.
  */
-export function ContractSettings({ specs, templateKey, canEdit, onChanged }) {
+export function ContractSettings({ specs, templateKey, canEdit, onChanged, sections, termsTitle }) {
   const [settings, setSettings] = useState(null);
   const [error, setError] = useState('');
 
@@ -150,12 +150,14 @@ export function ContractSettings({ specs, templateKey, canEdit, onChanged }) {
       {!canEdit ? (
         <p className="text-[0.84rem] text-muted">Only an administrator can change these.</p>
       ) : null}
-      {SECTIONS.map((section) => (
+      {/* `sections` narrows the screen to some of them: Default shows what
+          every role shares, a role shows its own terms (ContractsPage). */}
+      {SECTIONS.filter((s) => !sections || sections.includes(s.key)).map((section) => (
         <Section
           // Re-mounted when the saved values change, so an edit always starts
           // from what is stored.
           key={`${section.key}:${settings[section.key]?.updatedAt ?? 'unset'}`}
-          section={section}
+          section={section.key === 'terms' && termsTitle ? { ...section, title: termsTitle } : section}
           specs={specs}
           saved={settings[section.key] ?? { values: {} }}
           templateKey={templateKey}

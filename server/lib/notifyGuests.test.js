@@ -115,3 +115,23 @@ test("the guest's copy does not claim the interview is in their diary", () => {
   assert.match(interviewer.text, /has booked an interview with you\./);
   assert.match(interviewer.html, /New interview in your diary/);
 });
+
+test('a role with its own interviewer emails them instead of the default interviewer', async () => {
+  const OWN = 'own.interviewer@example.com';
+  const client = fakeClient();
+  const answer = client.query;
+  client.query = async (sql, params) => {
+    if (sql.startsWith('SELECT value, updated_at FROM recruit_settings') && params[0] === 'interview.interviewers') {
+      return { rows: [{ value: { roles: { india_intern: { name: 'Own Interviewer', email: OWN } } }, updated_at: null }] };
+    }
+    return answer(sql, params);
+  };
+  await notifyBooked(client, {
+    applicant: { id: 'a1', email: 'candidate@example.com', full_name: 'Test Candidate', role: 'india_intern' },
+    interviewId: 'i1',
+    startsAt: new Date(Date.now() + 5 * 86_400_000),
+    isReschedule: false,
+  });
+  const emails = client.queued.filter((q) => q.template === 'recruit.interviewer.booked');
+  assert.deepEqual(emails.map((q) => q.to), [OWN]);
+});

@@ -47,6 +47,18 @@ function slotsForDate(date, rule) {
 /** True if [aStart, aEnd) and [bStart, bEnd) share any moment. */
 const overlaps = (aStart, aEnd, bStart, bEnd) => aStart < bEnd && bStart < aEnd;
 
+/** `{ year, month, day }` as YYYY-MM-DD, which compares correctly as text. */
+const isoDate = (d) => `${d.year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`;
+
+/**
+ * The last date interviews may be booked, or null for no limit (recruit_023).
+ * A calendar date in the rule's zone, inclusive: "until 20 Dec" offers 20 Dec.
+ */
+export const bookableUntil = (rule) => {
+  const v = rule?.bookable_until_on;
+  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+};
+
 /**
  * Builds the bookable slots for a candidate.
  *
@@ -71,9 +83,12 @@ export function buildAvailability({ rule, taken = [], candidateTimezone, now = n
 
   const days = [];
   const today = zonedDateParts(now, rule.timezone);
+  const until = bookableUntil(rule);
 
   for (let offset = 0; offset <= rule.max_days_ahead; offset += 1) {
     const date = addDays(today, offset);
+    // Past the last bookable date: every later date is too, so stop.
+    if (until && isoDate(date) > until) break;
     // Ask the zone what weekday this date is, rather than computing it from a
     // UTC date, which can be a day out either side of midnight.
     const probe = zonedTimeToInstant({ ...date, hour: 12 }, rule.timezone);
@@ -117,7 +132,7 @@ export function buildAvailability({ rule, taken = [], candidateTimezone, now = n
     if (slots.length > 0) {
       const firstSlot = new Date(slots[0].startsAt);
       days.push({
-        date: `${date.year}-${String(date.month).padStart(2, '0')}-${String(date.day).padStart(2, '0')}`,
+        date: isoDate(date),
         localLabel: formatDayIn(firstSlot, candidateTimezone),
         slots,
       });
@@ -142,6 +157,12 @@ export function isSlotBookable({ startsAt, rule, taken = [], now = new Date() })
 
   if (!rule.weekdays.includes(weekday)) {
     return { ok: false, reason: 'That day is not available.' };
+  }
+
+  // The list may have been loaded before the date was moved in Settings.
+  const until = bookableUntil(rule);
+  if (until && isoDate(date) > until) {
+    return { ok: false, reason: 'Interviews can no longer be booked on that date. Please choose an earlier one.' };
   }
 
   // Must be a slot the generator would actually have produced — not merely a

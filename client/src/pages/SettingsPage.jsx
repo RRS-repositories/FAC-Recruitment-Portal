@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/Button';
 import { Field, TextInput, Select } from '@/components/ui/Field';
 import { AdminSignIn } from '@/features/dashboard/AdminSignIn';
 import { PasswordPanel, TeamPanel } from '@/features/dashboard/TeamPanel';
+import { RoleChips, ROLE_OPTIONS, useRoleParam } from '@/components/ui/RoleChips';
+import { GuestListCard, RoleHoursCard, RoleInterviewerCard, UntilField, overrideSummary } from '@/features/settings/RoleSettings';
 import {
   adminAddBlackout,
   adminRemoveBlackout,
@@ -103,7 +105,7 @@ function FlagRow({ name, enabled, busy, onChange }) {
         <span
           aria-hidden="true"
           className={cn(
-            'absolute top-1 h-5 w-5 rounded-full bg-white transition-transform',
+            'absolute left-0 top-1 h-5 w-5 rounded-full bg-white shadow-sm transition-transform motion-reduce:transition-none',
             enabled ? 'translate-x-6' : 'translate-x-1',
           )}
         />
@@ -134,6 +136,8 @@ export function SettingsPage() {
   const [docDays, setDocDays] = useState('');
   const [interviewerEmail, setInterviewerEmail] = useState('');
   const [clashes, setClashes] = useState(null);
+  // Default, or one role's own settings (?role=). Roles set only what differs.
+  const [role, setRole] = useRoleParam();
 
   const signOut = useCallback(() => {
     adminSignOut();
@@ -154,6 +158,7 @@ export function SettingsPage() {
         minNoticeHours: result.interviewer.min_notice_hours ?? 24,
         maxDaysAhead: result.interviewer.max_days_ahead ?? 14,
         blocks: result.interviewer.blocks ?? [],
+        bookableUntil: result.hours?.default?.bookableUntil ?? '',
       });
       setMonths(String(result.retention?.months ?? 0));
       setDocDays(String(result.onboardingRetention?.days ?? 0));
@@ -217,7 +222,14 @@ export function SettingsPage() {
     setBusy('availability');
     setError('');
     try {
-      await adminSaveAvailability({ interviewerId: data.interviewer.id, ...form });
+      // The last booking date is sent only once the database can hold it
+      // (recruit_023); before that the hours save exactly as they always did.
+      const { bookableUntil, ...hoursOnly } = form;
+      await adminSaveAvailability({
+        interviewerId: data.interviewer.id,
+        ...hoursOnly,
+        ...(data.hours?.ready ? { bookableUntil: bookableUntil || null } : {}),
+      });
       announce('Availability saved. New slots take effect immediately.');
       await load();
     } catch (failure) {
@@ -318,6 +330,28 @@ export function SettingsPage() {
   // Everything that changes how the portal RUNS is administrator-only on the
   // server. This only decides what to offer; it is not the guard.
   const isAdmin = data?.you?.role === 'administrator';
+  const roleLabel = ROLE_OPTIONS.find((r) => r.apiKey === role)?.label;
+  // A server from before settings per role sends none of these, and the screen
+  // must not show its empty lists as though they were the saved ones.
+  const perRole = Boolean(data?.hours && data?.guests && data?.roleInterviewers);
+  const showRole = isAdmin && role && perRole;
+
+  // After a role's hours or a guest list is saved: the new values, then a word.
+  const savedPart = (patch, message) => {
+    setData((d) => ({ ...d, ...patch }));
+    announce(message);
+  };
+
+  // Which roles set something of their own, for the default hours card.
+  const roleOverrides = ROLE_OPTIONS.map((r) => ({
+    ...r,
+    own: overrideSummary(data?.hours?.roles?.[r.apiKey]?.overrides),
+  })).filter((r) => r.own.length);
+
+  // Which roles have an interviewer of their own, for the Interviewer card.
+  const ownInterviewers = ROLE_OPTIONS.map((r) => ({ ...r, who: data?.roleInterviewers?.roles?.[r.apiKey] })).filter(
+    (r) => r.who,
+  );
 
   return (
     <AdminShell
@@ -326,7 +360,13 @@ export function SettingsPage() {
       subtitle="When interviews can be booked, when you are unavailable, and who can reach the portal."
       onSignOut={signOut}
     >
-      <div className="mx-auto max-w-3xl">
+      {/* Full width: the page used to be a 48rem column centred in a much
+          wider frame, which left wide empty bands on both sides. Two columns
+          on wide screens; the forms that need room span both. */}
+      <div className="w-full">
+        {isAdmin && perRole ? (
+          <RoleChips value={role} onChange={setRole} allLabel="Default" label="Settings for" ariaLabel="Show the settings for" className="mb-5" />
+        ) : null}
         {saved ? (
           <p
             role="status"
@@ -352,8 +392,49 @@ export function SettingsPage() {
               Loading settings
             </p>
           </Card>
+        ) : showRole ? (
+          <div className="grid gap-5 xl:grid-cols-2">
+            <RoleHoursCard
+              key={`${role}:${JSON.stringify(data.hours?.roles?.[role]?.overrides ?? {})}`}
+              role={role}
+              roleLabel={roleLabel}
+              hours={data.hours}
+              interviewerId={data.interviewer.id}
+              onSaved={(hours, message) => savedPart({ hours }, message)}
+              onError={setError}
+            />
+            {/* Two cards stacked beside the taller guest list, both columns
+                ending level: no hole under the shorter card. */}
+            <div className="flex min-w-0 flex-col gap-5">
+              <RoleInterviewerCard
+                key={`interviewer:${role}:${JSON.stringify(data.roleInterviewers?.roles?.[role] ?? null)}`}
+                role={role}
+                roleLabel={roleLabel}
+                current={data.roleInterviewers?.roles?.[role] ?? null}
+                defaultInterviewer={data.interviewer}
+                onSaved={(roleInterviewers, message) => savedPart({ roleInterviewers }, message)}
+                onError={setError}
+              />
+              <Card className="grow">
+                <h2 className="text-[1.1rem] font-bold text-ink">Everything else</h2>
+                <p className="mt-1 text-[0.86rem] leading-relaxed text-muted">
+                  Time off, spam protection, how long data is kept and what is switched on apply to
+                  every role. They are under <b className="font-semibold text-ink">Default</b>. Each role&rsquo;s
+                  contract terms are on the Contracts page, under Contract settings.
+                </p>
+              </Card>
+            </div>
+            <GuestListCard
+              key={`guests:${role}:${(data.guests?.roles?.[role] ?? []).join(',')}`}
+              guests={data.guests}
+              role={role}
+              roleLabel={roleLabel}
+              onSaved={(guests, message) => savedPart({ guests }, message)}
+              onError={setError}
+            />
+          </div>
         ) : (
-          <div className="grid gap-5">
+          <div className="grid gap-5 xl:grid-cols-2">
             {/* ── Who ─────────────────────────────────────────────────── */}
             <Card>
               <h2 className="text-[1.1rem] font-bold text-ink">Interviewer</h2>
@@ -408,16 +489,68 @@ export function SettingsPage() {
                   </div>
                 </div>
               ) : null}
+
+              {ownInterviewers.length ? (
+                <ul className="mt-4 grid gap-1 rounded-panel bg-lav-soft px-4 py-3 text-[0.84rem] text-body">
+                  {ownInterviewers.map((r) => (
+                    <li key={r.apiKey}>
+                      {isAdmin ? (
+                        <button
+                          type="button"
+                          onClick={() => setRole(r.apiKey)}
+                          className="font-semibold text-violet-deep underline-offset-2 hover:underline"
+                        >
+                          {r.label}
+                        </button>
+                      ) : (
+                        <b className="font-semibold">{r.label}</b>
+                      )}{' '}
+                      interviews are with {r.who.name}.
+                    </li>
+                  ))}
+                </ul>
+              ) : isAdmin && perRole ? (
+                <p className="mt-4 text-[0.8rem] text-muted">
+                  Every role uses this interviewer. A role can have its own under its chip above.
+                </p>
+              ) : null}
             </Card>
+
+            {isAdmin && perRole ? (
+              <GuestListCard
+                key={`guests:${(data.guests?.common ?? []).join(',')}`}
+                guests={data.guests}
+                onSaved={(guests, message) => savedPart({ guests }, message)}
+                onError={setError}
+              />
+            ) : null}
 
             {isAdmin ? (
               <>
                 {/* ── When ────────────────────────────────────────────────── */}
-                <Card>
+                <Card className="xl:col-span-2">
                   <h2 className="text-[1.1rem] font-bold text-ink">Interview hours</h2>
                   <p className="mt-1 text-[0.86rem] text-muted">
-                    These decide every slot a candidate is offered.
+                    {perRole
+                      ? 'The default for every role. A role can set its own under its chip above; anything it does not set follows these.'
+                      : 'These decide every slot a candidate is offered.'}
                   </p>
+                  {roleOverrides.length ? (
+                    <ul className="mt-3 grid gap-1 rounded-panel bg-lav-soft px-4 py-3 text-[0.84rem] text-body">
+                      {roleOverrides.map((r) => (
+                        <li key={r.apiKey}>
+                          <button
+                            type="button"
+                            onClick={() => setRole(r.apiKey)}
+                            className="font-semibold text-violet-deep underline-offset-2 hover:underline"
+                          >
+                            {r.label}
+                          </button>{' '}
+                          sets its own: {r.own.join(', ')}.
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
 
                   <div className="mt-5 grid gap-4 sm:grid-cols-2">
                     <Field label="Day starts" required>
@@ -552,6 +685,15 @@ export function SettingsPage() {
                     </Field>
                   </div>
 
+                  {data.hours?.ready ? (
+                    <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                      <UntilField
+                        value={form.bookableUntil}
+                        onChange={(v) => setForm((f) => ({ ...f, bookableUntil: v }))}
+                      />
+                    </div>
+                  ) : null}
+
                   {/* Any further blocked window is still honoured; it just has
                       no field yet, so say so rather than let it look lost. */}
                   {form.blocks?.length > 1 ? (
@@ -573,7 +715,7 @@ export function SettingsPage() {
                 </Card>
 
                 {/* ── Time off ────────────────────────────────────────────── */}
-                <Card>
+                <Card className="xl:col-span-2">
                   <h2 className="text-[1.1rem] font-bold text-ink">Time off</h2>
                   <p className="mt-1 text-[0.86rem] leading-relaxed text-muted">
                     Days you are not available. Candidates simply will not see those slots — they
@@ -680,6 +822,7 @@ export function SettingsPage() {
 
             <PasswordPanel you={data.you} onError={setError} />
 
+            {/* Beside "Your password", so neither sits alone in a half-empty row. */}
             {isAdmin ? <TeamPanel you={data.you} onError={setError} /> : null}
 
             {!isAdmin ? (
@@ -695,7 +838,7 @@ export function SettingsPage() {
             {isAdmin ? (
               <>
                 {/* ── The public form's protection ─────────────────────────── */}
-                <Card>
+                <Card className="xl:col-span-2">
                   <h2 className="text-[1.1rem] font-bold text-ink">Spam protection</h2>
                   {data.captchaMode === 'on' ? (
                     <p className="mt-2 flex items-start gap-2 text-[0.88rem] leading-relaxed text-muted">
@@ -879,7 +1022,7 @@ export function SettingsPage() {
                 </Card>
 
                 {/* ── Flags ───────────────────────────────────────────────── */}
-                <Card>
+                <Card className="xl:col-span-2">
                   <h2 className="text-[1.1rem] font-bold text-ink">What is switched on</h2>
                   <p className="mt-1 text-[0.86rem] leading-relaxed text-muted">
                     Everything starts off, so the portal can be set up and checked before anyone

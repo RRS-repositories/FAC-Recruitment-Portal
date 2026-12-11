@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AdminShell } from '@/components/layout/AdminShell';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -6,8 +7,10 @@ import { Icon } from '@/components/ui/Icon';
 import { OnboardingDetail } from '@/features/dashboard/OnboardingDetail';
 import { HireDecisionModal } from '@/features/dashboard/HireDecisionModal';
 import { Pill, RoleLine, roleOf } from '@/features/dashboard/onboardingUi';
+import { RoleChips, useRoleParam } from '@/components/ui/RoleChips';
 import { adminLatestOnboardingContracts, adminOnboarding } from '@/lib/api';
 import { EmailLink } from '@/features/email/compose';
+import { APPLICANTS_PATH } from '@/features/dashboard/roleNav';
 import { formatDate, formatDateTime } from '@/lib/format';
 import { gradeFor } from '@shared/scoring';
 import { usePageMeta } from '@/hooks/usePageMeta';
@@ -82,15 +85,17 @@ const DECIDE_BUTTON =
 
 /**
  * Attended, not yet decided: Candidate / Score / Interview / Decision, as the
- * design draws it. Nothing here is a record yet, so a row does not open.
+ * design draws it. Nothing here is a record yet, so a row does not open: the
+ * name goes to their application, and the address opens the compose window.
  */
-function AwaitingDecision({ rows, onDecide }) {
+function AwaitingDecision({ rows, total, page, pageSize, loading, onPage, onDecide }) {
   if (!rows.length) return null;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
   return (
     <section className="mt-8" aria-labelledby="awaiting-decision-heading">
       <h2 id="awaiting-decision-heading" className="mb-3 text-[0.8rem] font-bold uppercase tracking-[0.05em] text-ink">
         Awaiting decision — interview attended
-        <span className="ml-2 font-extrabold tabular text-violet">{rows.length}</span>
+        <span className="ml-2 font-extrabold tabular text-violet">{total}</span>
       </h2>
       <div className="overflow-hidden rounded-panel border border-line bg-white">
         <div className="overflow-x-auto">
@@ -98,6 +103,9 @@ function AwaitingDecision({ rows, onDecide }) {
             <thead>
               <tr className="border-b border-line bg-lav-soft text-[0.72rem] uppercase tracking-[0.04em] text-muted">
                 <th scope="col" className="px-4 py-3 font-semibold">Candidate</th>
+                {/* Off on a phone and a small tablet: the address goes under the
+                    name instead, so the table still fits. */}
+                <th scope="col" className="hidden px-4 py-3 font-semibold lg:table-cell">Email</th>
                 <th scope="col" className="px-4 py-3 font-semibold">Score</th>
                 {/* Off on a phone, so the two buttons stay on screen. */}
                 <th scope="col" className="hidden px-4 py-3 font-semibold sm:table-cell">Interview</th>
@@ -110,8 +118,36 @@ function AwaitingDecision({ rows, onDecide }) {
                 return (
                   <tr key={row.interview_id} className="border-b border-line align-middle last:border-0">
                     <td className="px-4 py-3.5">
-                      <span className="block text-[0.88rem] font-bold text-ink">{row.full_name}</span>
+                      {/* Their record on the Applicants page. By id: an address in a
+                          URL ends up in browser history and proxy logs. */}
+                      <Link
+                        to={`${APPLICANTS_PATH}?applicant=${encodeURIComponent(row.applicant_id)}`}
+                        title={`Open ${row.full_name} in Applicants`}
+                        className="inline-block text-[0.88rem] font-bold text-ink underline-offset-2 hover:text-violet-deep hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet"
+                      >
+                        {row.full_name}
+                      </Link>
                       <RoleLine apiKey={row.role} className="mt-0.5" />
+                      {row.email ? (
+                        <EmailLink
+                          applicantId={row.applicant_id}
+                          name={row.full_name}
+                          email={row.email}
+                          className="mt-0.5 block break-all text-[0.78rem] text-muted lg:hidden"
+                        />
+                      ) : null}
+                    </td>
+                    <td className="hidden px-4 py-3.5 text-[0.84rem] text-body lg:table-cell">
+                      {row.email ? (
+                        <EmailLink
+                          applicantId={row.applicant_id}
+                          name={row.full_name}
+                          email={row.email}
+                          className="break-all"
+                        />
+                      ) : (
+                        <span className="text-muted">—</span>
+                      )}
                     </td>
                     <td className="px-4 py-3.5 text-[0.9rem] font-bold tabular">
                       {score == null ? (
@@ -156,6 +192,22 @@ function AwaitingDecision({ rows, onDecide }) {
             </tbody>
           </table>
         </div>
+        {pages > 1 ? (
+          <nav
+            className="flex items-center justify-between gap-2 border-t border-line px-4 py-3 text-[0.84rem] text-muted"
+            aria-label="Awaiting decision pages"
+          >
+            <Button variant="secondary" size="sm" disabled={page <= 1 || loading} onClick={() => onPage(page - 1)}>
+              Previous
+            </Button>
+            <span>
+              Page {page} of {pages}
+            </span>
+            <Button variant="secondary" size="sm" disabled={page >= pages || loading} onClick={() => onPage(page + 1)}>
+              Next
+            </Button>
+          </nav>
+        ) : null}
       </div>
     </section>
   );
@@ -213,6 +265,9 @@ const canOpen = (row) => row.stage !== 'not_selected';
 export function OnboardingPage() {
   const [data, setData] = useState(null);
   const [tab, setTab] = useState('all');
+  // One role's hires, or every role. The server filters, so the stage counts
+  // above and the list below are always about the same people.
+  const [role, setRole] = useRoleParam();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   // The onboarding record being looked at, or null. Held as an id rather than
@@ -227,6 +282,12 @@ export function OnboardingPage() {
   const [contracts, setContracts] = useState({});
   // { applicant, selected } while the Selected / Not selected dialog is open.
   const [deciding, setDeciding] = useState(null);
+  // The page of the "Awaiting decision" list. A role chip starts it again at 1.
+  const [awaitingPage, setAwaitingPage] = useState(1);
+  const chooseRole = (next) => {
+    setAwaitingPage(1);
+    setRole(next);
+  };
 
   usePageMeta({ title: 'Onboarding — Beacon Legal Group' });
 
@@ -237,7 +298,7 @@ export function OnboardingPage() {
       // A single stage is filtered by the server, so a tab is right however
       // long the pipeline gets. "All" is the pipeline — everyone selected —
       // so Not selected is left to its own tab.
-      const next = await adminOnboarding(tab === 'all' ? null : tab);
+      const next = await adminOnboarding(tab === 'all' ? null : tab, role, awaitingPage);
       setData(next);
       // Second, and never in the way: a failure leaves the columns as "—".
       const ids = (next?.candidates ?? []).map((row) => row.id);
@@ -252,7 +313,7 @@ export function OnboardingPage() {
     } finally {
       setLoading(false);
     }
-  }, [tab]);
+  }, [tab, role, awaitingPage]);
 
   useEffect(() => {
     load();
@@ -274,6 +335,9 @@ export function OnboardingPage() {
       title="Onboarding"
       subtitle="Track selected candidates through to hire"
     >
+      {/* Not offered by a server that cannot filter by role. */}
+      {!data || 'role' in data ? <RoleChips value={role} onChange={chooseRole} className="mb-5" /> : null}
+
       <section
         className="mb-7 grid grid-cols-2 gap-3.5 sm:grid-cols-3 xl:grid-cols-6"
         aria-label="Pipeline totals"
@@ -470,6 +534,14 @@ export function OnboardingPage() {
           first, the ones still to decide on after them. */}
       <AwaitingDecision
         rows={data?.awaiting ?? []}
+        total={data?.awaitingTotal ?? data?.awaiting?.length ?? 0}
+        // The server's page, which may be an earlier one if the asked-for page
+        // emptied after a decision.
+        page={data?.awaitingPage ?? 1}
+        // A server that does not page sends the whole list: one page of it.
+        pageSize={data?.awaitingPageSize ?? Infinity}
+        loading={loading}
+        onPage={setAwaitingPage}
         onDecide={(row, selected) =>
           setDeciding({
             selected,

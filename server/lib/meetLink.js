@@ -9,6 +9,8 @@ import {
 } from './googleCalendar.js';
 import { extendedRole } from './extendedRoles.js';
 import { isEnabled } from './flags.js';
+import { guestsFor } from './interviewGuests.js';
+import { interviewerFor } from './roleInterviewers.js';
 
 /**
  * Getting a Meet link onto an interview, and keeping it true.
@@ -89,16 +91,22 @@ export async function attachMeetLink(interviewId, db = pool) {
   if (!row.starts_at) return { ok: false, skipped: 'no time chosen yet' };
 
   try {
+    // Settings' lists (interviewGuests.js), or .env until they are saved.
+    const guests = await guestsFor(row.role, db);
+    // The role's own interviewer if it names one (roleInterviewers.js), else
+    // this interview's. Only who is on the invite changes, never the diary.
+    const who = await interviewerFor(row.role, { name: row.interviewer_name, email: row.interviewer_email }, db);
     const { meetLink, eventId } = await createInterviewEvent({
       calendarId: row.google_calendar_id || 'primary',
       startsAt: row.starts_at,
       endsAt: row.ends_at,
       candidateName: row.full_name,
       candidateEmail: row.email,
-      interviewerName: row.interviewer_name,
-      interviewerEmail: row.interviewer_email,
+      interviewerName: who.name,
+      interviewerEmail: who.email,
       roleTitle: ROLE_TITLE[row.role] ?? null,
-      roleGuests: roleGuestsFor(row.role),
+      commonGuests: guests.common,
+      roleGuests: guests.role,
     });
 
     // Guarded on meet_link IS NULL so two workers cannot overwrite each

@@ -1,6 +1,7 @@
 import { ROLE_BY_API_KEY } from '../lib/roles.js';
 import { extendedRole } from '../lib/extendedRoles.js';
-import { extraGuests } from '../lib/googleCalendar.js';
+import { guestsFor } from '../lib/interviewGuests.js';
+import { interviewerFor } from '../lib/roleInterviewers.js';
 import { formatDayIn, formatTimeIn } from '../lib/zonedTime.js';
 import { declineReapply, declineSentence } from '../../shared/declineReasons.js';
 
@@ -55,10 +56,15 @@ const firstNameOf = (full) => (full ?? '').trim().split(/\s+/)[0] ?? '';
 export const publicBaseUrl = () =>
   (process.env.PUBLIC_BASE_URL || 'http://localhost:5173').replace(/\/+$/, '');
 
-/** The first address a role adds to its own interviews, or null. */
-function salesChatInterviewer(apiKey) {
-  const key = extendedRole(apiKey)?.calendar?.extraGuestsEnv;
-  return (key ? extraGuests(process.env, key)[0] : null) ?? null;
+/**
+ * The first address a role adds to its own interviews, or null. Only for a
+ * role that names its people in .env (Sales), and read from the guest lists
+ * as Settings now keeps them (interviewGuests.js) -- .env until those are
+ * saved -- so the chat names whoever is really on the invite.
+ */
+async function salesChatInterviewer(apiKey, db) {
+  if (!extendedRole(apiKey)?.calendar?.extraGuestsEnv) return null;
+  return (await guestsFor(apiKey, db)).role[0] ?? null;
 }
 
 export async function loadContext(row, db) {
@@ -69,6 +75,13 @@ export async function loadContext(row, db) {
   const role = ROLE_BY_API_KEY[record.role] ?? null;
   const hideInterviewer = Boolean(extendedRole(record.role)?.hideInterviewerName);
   const tz = record.candidate_tz || role?.timezone || UK;
+  // The role's own interviewer if Settings names one (roleInterviewers.js),
+  // else the interview's. Who the emails name; never which diary it is in.
+  const who = await interviewerFor(
+    record.role,
+    { name: record.interviewer_name, email: record.interviewer_email, timezone: record.interviewer_tz },
+    db,
+  );
 
   const context = {
     firstName: firstNameOf(record.full_name),
@@ -87,20 +100,24 @@ export async function loadContext(row, db) {
     // What a candidate's email calls the interviewer. A role that keeps its
     // interviewer unnamed (Sales) says "our team" everywhere instead, and its
     // shortlisting email drops "our Admin Manager" with the name.
-    interviewerName: hideInterviewer ? 'our team' : (record.interviewer_name ?? 'a member of our team'),
+    interviewerName: hideInterviewer ? 'our team' : (who.name ?? 'a member of our team'),
     interviewerHidden: hideInterviewer,
+    // What the invitation calls them: "Admin Manager" for the default
+    // interviewer, a role's own interviewer's job title, or nothing.
+    interviewerTitle: who.title ?? null,
     // The real name, for emails to the team (a Sales guest's "New interview").
-    interviewerRealName: record.interviewer_name ?? 'a member of our team',
+    interviewerRealName: who.name ?? 'a member of our team',
     // Who the Mattermost post names as the interviewer. A role that puts its
     // own people on its interviews (Sales, via the same .env list as the Meet
     // invite) names the first of them there instead: for that role they are
     // the person taking the interview, and the channel should say so. Every
     // other role names the interviewer, exactly as before.
+    // A role with its own interviewer names them, like everywhere else.
     chatInterviewer:
-      salesChatInterviewer(record.role) ?? record.interviewer_name ?? 'a member of our team',
-    interviewerFirstName: firstNameOf(record.interviewer_name),
-    interviewerEmail: record.interviewer_email ?? null,
-    interviewerTimezone: record.interviewer_tz || UK,
+      (who.own ? who.name : await salesChatInterviewer(record.role, db)) ?? who.name ?? 'a member of our team',
+    interviewerFirstName: firstNameOf(who.name),
+    interviewerEmail: who.email ?? null,
+    interviewerTimezone: who.timezone || UK,
 
     applicantStatus: record.applicant_status,
     interviewStatus: record.interview_status,

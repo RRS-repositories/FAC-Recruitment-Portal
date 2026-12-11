@@ -368,18 +368,67 @@ test('the counts are over the whole pipeline, not the page of rows', async () =>
   // over a page of 200 would give a different number the moment there are more.
   const sql = statements(out.log);
   assert.ok(sql.some((s) => s.includes('FROM recruit_onboarding o JOIN recruit_interviews i')));
-  assert.ok(sql.some((s) => s.includes('GROUP BY stage')));
+  assert.ok(sql.some((s) => s.includes('GROUP BY o.stage')));
+});
+
+test('a role filter narrows the rows, the stage counts and the awaiting list alike', async () => {
+  reset();
+  const out = await get('/onboarding?role=sa_sales');
+  assert.equal(out.status, 200);
+  assert.equal(out.body.role, 'sa_sales');
+  const rows = out.log.find((e) => e.sql.includes('FROM recruit_onboarding o JOIN') && e.sql.includes('ORDER BY o.stage_changed_at'));
+  assert.deepEqual(rows.params, [null, 'sa_sales']);
+  const counts = out.log.find((e) => e.sql.includes('GROUP BY o.stage'));
+  assert.deepEqual(counts.params, ['sa_sales']);
+  const awaiting = out.log.find((e) => e.sql.includes("i.status = 'attended'"));
+  assert.deepEqual(awaiting.params, ['sa_sales']);
+  const awaitingPage = out.log.find((e) => e.sql.includes('LIMIT $2 OFFSET $3'));
+  assert.deepEqual(awaitingPage.params, ['sa_sales', 20, 0]);
+});
+
+test('a role the server does not know means every role, not an error', async () => {
+  reset();
+  const out = await get('/onboarding?role=astronaut');
+  assert.equal(out.status, 200);
+  assert.equal(out.body.role, null);
+  const counts = out.log.find((e) => e.sql.includes('GROUP BY o.stage'));
+  assert.deepEqual(counts.params, [null]);
 });
 
 test('attended candidates nobody has decided on are listed for a decision', async () => {
   reset();
   const out = await get('/onboarding');
   assert.deepEqual(out.body.awaiting, []);
-  const sql = statements(out.log).find((s) => s.includes("i.status = 'attended'"));
+  const sql = statements(out.log).find((s) => s.includes("i.status = 'attended'") && s.includes('DISTINCT ON'));
   assert.ok(sql, 'the awaiting-decision query ran');
   // Only interviews with no decision, for applicants with none on any interview.
   assert.match(sql, /NOT EXISTS \( SELECT 1 FROM recruit_onboarding o JOIN recruit_interviews i2 ON i2\.id = o\.interview_id WHERE i2\.applicant_id = a\.id\)/);
   assert.match(sql, /DISTINCT ON \(a\.id\)/);
+});
+
+test('the awaiting list is paged in the database, 20 at a time, with its full count', async () => {
+  reset();
+  const out = await get('/onboarding');
+  assert.equal(out.body.awaitingTotal, 0);
+  assert.equal(out.body.awaitingPage, 1);
+  assert.equal(out.body.awaitingPageSize, 20);
+  const count = out.log.find((e) => e.sql.includes('count(DISTINCT a.id)'));
+  assert.ok(count, 'the awaiting list is counted, not measured from a page of it');
+  assert.deepEqual(count.params, [null]);
+  const page = out.log.find((e) => e.sql.includes("i.status = 'attended'") && e.sql.includes('LIMIT $2 OFFSET $3'));
+  assert.deepEqual(page.params, [null, 20, 0]);
+});
+
+test('an awaiting page past the end, or not a number, falls back to a real page', async () => {
+  for (const asked of ['7', 'abc', '-2']) {
+    reset();
+    const out = await get(`/onboarding?awaitingPage=${asked}`);
+    assert.equal(out.status, 200);
+    // Nothing is awaiting here, so the only page there is is 1.
+    assert.equal(out.body.awaitingPage, 1);
+    const page = out.log.find((e) => e.sql.includes('LIMIT $2 OFFSET $3'));
+    assert.deepEqual(page.params, [null, 20, 0]);
+  }
 });
 
 test('a stage filter is passed to the query', async () => {

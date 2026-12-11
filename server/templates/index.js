@@ -7,6 +7,20 @@ import { fill, loadSupplied } from './supplied.js';
 import { REBOOK_EXPIRY_DAYS } from '../lib/rebookPolicy.js';
 
 /**
+ * ", our Admin Manager" after the interviewer's name in the invitation, or
+ * nothing. The default interviewer is the Admin Manager, as the email has
+ * always said; a role's own interviewer (lib/roleInterviewers.js) carries
+ * the job title Settings gives them, or none, and a role that keeps its
+ * interviewer unnamed (Sales) never has one. Context without the field --
+ * a sample, an older caller -- reads as the default.
+ */
+const titledAs = (data, after = '') => {
+  if (data.interviewerHidden) return '';
+  const title = data.interviewerTitle === undefined ? 'Admin Manager' : data.interviewerTitle;
+  return title ? `, our ${title}${after}` : '';
+};
+
+/**
  * Every email the portal sends.
  *
  * The four decision emails are the client's own words, copied from the
@@ -148,7 +162,7 @@ const acceptEmail = ({
           '',
           opening,
           '',
-          `${decision} The next step is a ${interview === 'india' ? 'short video interview' : 'video interview'} with ${data.interviewerName}${data.interviewerHidden ? '' : ', our Admin Manager,'} to discuss the role, your experience and ${interview === 'india' ? 'what to expect if you join our team' : 'the terms of the position'}.`,
+          `${decision} The next step is a ${interview === 'india' ? 'short video interview' : 'video interview'} with ${data.interviewerName}${titledAs(data, ',')} to discuss the role, your experience and ${interview === 'india' ? 'what to expect if you join our team' : 'the terms of the position'}.`,
           '',
           `Please choose a date and time that suits you using the link below — you'll only see slots that are still available${timesNote}:`,
           '',
@@ -162,12 +176,12 @@ const acceptEmail = ({
         ].join('\n'),
         html: shell({
           heading,
-          preview: `Book your interview with ${data.interviewerName}${data.interviewerHidden ? '' : ', our Admin Manager'}.`,
+          preview: `Book your interview with ${data.interviewerName}${titledAs(data)}.`,
           body: [
             greeting(data.firstName),
             p(esc(opening)),
             p(
-              `${esc(decision)} The next step is a ${interview === 'india' ? 'short video interview' : 'video interview'} with ${esc(data.interviewerName)}${data.interviewerHidden ? '' : ', our Admin Manager,'} to discuss the role, your experience and ${interview === 'india' ? 'what to expect if you join our team' : 'the terms of the position'}.`,
+              `${esc(decision)} The next step is a ${interview === 'india' ? 'short video interview' : 'video interview'} with ${esc(data.interviewerName)}${esc(titledAs(data, ','))} to discuss the role, your experience and ${interview === 'india' ? 'what to expect if you join our team' : 'the terms of the position'}.`,
             ),
             p(
               `Please choose a date and time that suits you using the button below &mdash; you'll only see slots that are still available${esc(timesNote)}.`,

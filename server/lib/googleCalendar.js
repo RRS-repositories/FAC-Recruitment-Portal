@@ -77,12 +77,16 @@ export function extraGuests(env = process.env, key = 'RECRUIT_GOOGLE_EXTRA_GUEST
  * person once, in that order.
  *
  * With no role guests this is exactly the list the invite has always had.
+ *
+ * `commonGuests` is the list every interview gets, from Settings
+ * (interviewGuests.js); left out, it is the .env list, as it always was.
  */
 export function interviewAttendees({
   candidateName,
   candidateEmail,
   interviewerName,
   interviewerEmail,
+  commonGuests,
   roleGuests = [],
 }) {
   const attendees = [];
@@ -95,7 +99,7 @@ export function interviewAttendees({
   // interviewer — Google accepts a duplicate attendee, but it then shows the
   // same person twice on the event.
   const already = new Set(attendees.map((a) => a.email.toLowerCase()));
-  for (const email of [...extraGuests(), ...roleGuests]) {
+  for (const email of [...(commonGuests ?? extraGuests()), ...roleGuests]) {
     if (!already.has(email)) {
       attendees.push({ email });
       already.add(email);
@@ -186,6 +190,7 @@ export async function createInterviewEvent({
   interviewerName,
   interviewerEmail,
   roleTitle,
+  commonGuests,
   roleGuests = [],
 }) {
   const cal = await calendar();
@@ -195,6 +200,7 @@ export async function createInterviewEvent({
     candidateEmail,
     interviewerName,
     interviewerEmail,
+    commonGuests,
     roleGuests,
   });
 
