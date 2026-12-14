@@ -52,10 +52,10 @@ ALTER TABLE recruit_availability_rules
     )
   );
 
--- A role that overrides its working days must keep at least one.
+-- No "at least one working day" check: a role with no working days ('{}') is
+-- how production closes a role to bookings (set by hand and by the
+-- booking-window cron). Such a check rejected that live row on 14 Dec 2026, so
+-- the migration rolled back. The Settings screen still refuses to save an
+-- empty list; the database leaves "closed" possible.
 ALTER TABLE recruit_availability_rules
   DROP CONSTRAINT IF EXISTS recruit_rules_weekdays_not_empty;
-ALTER TABLE recruit_availability_rules
-  ADD CONSTRAINT recruit_rules_weekdays_not_empty CHECK (
-    weekdays IS NULL OR cardinality(weekdays) > 0
-  );
